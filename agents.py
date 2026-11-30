@@ -20,6 +20,12 @@ from mcp_client import (
 from state import TravelState
 from airport_resolver import resolve_airports
 from config import get_llm, get_active_provider
+from option_scoring import (
+    normalize_flight_options,
+    compact_hotel_options,
+    rank_flight_options,
+    rank_hotel_options,
+)
 
 def _format_weather_response(current_data, forecast_data):
 
@@ -594,6 +600,7 @@ async def flight_agent(state: TravelState):
 
         return {
             "flight_results": result,
+            "flight_options": [],
             "messages": [
                 AIMessage(content="Flight search requires origin and destination.")
             ],
@@ -822,6 +829,7 @@ async def flight_agent(state: TravelState):
     # ------------------------------------------------------------
 
     round_trip_results = []
+    raw_round_trip_payloads = []
 
     max_combinations = 8
     combinations = [
@@ -856,6 +864,9 @@ async def flight_agent(state: TravelState):
             usable, result_text = _usable_flight_result(raw_result)
 
             if usable:
+                raw_round_trip_payloads.append(
+                    raw_result.data if hasattr(raw_result, "data") else raw_result
+                )
                 round_trip_results.append(
                     f"### Round trip: {origin_code} -> {destination_code}\n"
                     f"Origin airport: {origin_airport.name}\n"
@@ -898,6 +909,7 @@ async def flight_agent(state: TravelState):
     # ------------------------------------------------------------
 
     fallback_one_way_results = []
+    raw_fallback_payloads = []
 
     if not round_trip_results:
         print(
@@ -943,6 +955,11 @@ async def flight_agent(state: TravelState):
                 outbound_usable, outbound_text = _usable_flight_result(
                     raw_outbound
                 )
+                if outbound_usable:
+                    raw_fallback_payloads.append({
+                        "__direction__": "outbound",
+                        "__payload__": raw_outbound.data if hasattr(raw_outbound, "data") else raw_outbound,
+                    })
 
                 if not outbound_usable:
                     outbound_text = ""
@@ -978,6 +995,11 @@ async def flight_agent(state: TravelState):
                 return_usable, return_text = _usable_flight_result(
                     raw_return
                 )
+                if return_usable:
+                    raw_fallback_payloads.append({
+                        "__direction__": "return",
+                        "__payload__": raw_return.data if hasattr(raw_return, "data") else raw_return,
+                    })
 
                 if not return_usable:
                     return_text = ""
@@ -1055,8 +1077,15 @@ async def flight_agent(state: TravelState):
     print(result)
     print("=========================================\n")
 
+    raw_payloads = raw_round_trip_payloads or raw_fallback_payloads
+    flight_options = normalize_flight_options(raw_payloads, search_mode)
+    flight_options = rank_flight_options(flight_options)
+    for option_index, option in enumerate(flight_options, start=1):
+        option["id"] = f"flight-{option_index}"
+
     return {
         "flight_results": result,
+        "flight_options": flight_options,
         "messages": [
             AIMessage(content="Flight agent completed.")
         ],
@@ -1114,45 +1143,11 @@ def extract_hotel_properties(data):
     return []
 
 
-def compact_hotel_results(properties, limit=5):
-    """Keep only useful hotel fields and rank by total price."""
-
-    hotels = []
-
-    for hotel in properties:
-        total_rate = hotel.get("totalRate") or {}
-        nightly_rate = hotel.get("ratePerNight") or {}
-
-        total_price = total_rate.get("extractedLowest")
-
-        # Ignore hotels without a usable price.
-        if total_price is None:
-            continue
-
-        hotels.append({
-            "name": hotel.get("name", "Unknown hotel"),
-            "description": (hotel.get("description") or "")[:200],
-            "rating": hotel.get("overallRating"),
-            "reviews": hotel.get("reviews"),
-            "hotel_class": hotel.get("hotelClass"),
-            "total_price": total_price,
-            "nightly_price": nightly_rate.get("extractedLowest"),
-            "amenities": (hotel.get("amenities") or [])[:5],
-            "link": hotel.get("link"),
-        })
-
-    # Remove duplicate hotel names.
-    unique_hotels = {}
-    for hotel in hotels:
-        unique_hotels.setdefault(hotel["name"], hotel)
-
-    # Cheapest first.
-    hotels = sorted(
-        unique_hotels.values(),
-        key=lambda h: h["total_price"]
+def compact_hotel_results(properties, limit=8):
+    """Normalize and score the fetched hotel candidates without choosing one."""
+    return rank_hotel_options(
+        compact_hotel_options(properties, limit=limit)
     )
-
-    return hotels[:limit]
 
 
 def format_hotel_markdown(hotels, check_in, check_out):
