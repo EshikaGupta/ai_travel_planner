@@ -1347,19 +1347,26 @@ def option_recommendation_node(state: TravelState):
         if item.get("direction") == "return" and item.get("selectable", True)
     ]
     priced_hotels = [item for item in hotel_options if item.get("total_price") is not None]
-    selectable_hotels = priced_hotels or [
+    recommendable_hotels = priced_hotels or [
         item for item in hotel_options if item.get("rating") is not None
     ]
+    selectable_hotels = [
+        item for item in hotel_options
+        if item.get("name") and item.get("name") != "Unknown hotel"
+    ]
 
-    recommended_flight = round_trip[0] if round_trip else None
-    recommended_outbound = outbound[0] if outbound else None
-    recommended_return = returning[0] if returning else None
-    recommended_hotel = selectable_hotels[0] if selectable_hotels else None
+    def has_scoring_data(option):
+        return any(value is not None for value in (option.get("score_breakdown") or {}).values())
+
+    recommended_flight = round_trip[0] if round_trip and has_scoring_data(round_trip[0]) else None
+    recommended_outbound = outbound[0] if outbound and has_scoring_data(outbound[0]) else None
+    recommended_return = returning[0] if returning and has_scoring_data(returning[0]) else None
+    recommended_hotel = recommendable_hotels[0] if recommendable_hotels else None
 
     budget = (state.get("trip_constraints") or {}).get("budget")
     combinations = budget_candidate_combinations(
         round_trip,
-        selectable_hotels,
+        priced_hotels,
         budget,
         flexibility=state.get("budget_flexibility", 0.15),
     )
@@ -1443,18 +1450,30 @@ def human_option_selection_agent(state: TravelState):
     selected_return = None
 
     if round_trip:
-        flight_id = selection.get("flight_id") or (state.get("recommended_flight") or {}).get("id")
+        flight_id = (
+            selection.get("flight_id")
+            or (state.get("recommended_flight") or {}).get("id")
+            or round_trip[0].get("id")
+        )
         selected_flight = flight_by_id.get(flight_id)
         if selected_flight is None:
             raise ValueError("Selected flight is not part of the fetched flight options.")
     else:
         if outbound:
-            outbound_id = selection.get("outbound_flight_id") or (state.get("recommended_outbound_flight") or {}).get("id")
+            outbound_id = (
+                selection.get("outbound_flight_id")
+                or (state.get("recommended_outbound_flight") or {}).get("id")
+                or outbound[0].get("id")
+            )
             selected_outbound = flight_by_id.get(outbound_id)
             if selected_outbound is None:
                 raise ValueError("Selected outbound flight is not part of the fetched options.")
         if returning:
-            return_id = selection.get("return_flight_id") or (state.get("recommended_return_flight") or {}).get("id")
+            return_id = (
+                selection.get("return_flight_id")
+                or (state.get("recommended_return_flight") or {}).get("id")
+                or returning[0].get("id")
+            )
             selected_return = flight_by_id.get(return_id)
             if selected_return is None:
                 raise ValueError("Selected return flight is not part of the fetched options.")
