@@ -75,8 +75,8 @@ def parse_duration_minutes(value: Any) -> float | None:
         return float(value)
     if isinstance(value, str):
         text = value.lower().strip()
-        hours = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(?:h|hr|hrs|hour|hours)", text)
-        minutes = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(?:m|min|mins|minute|minutes)", text)
+        hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)", text)
+        minutes = re.search(r"(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)", text)
         if hours or minutes:
             return (
                 (float(hours.group(1)) * 60 if hours else 0.0)
