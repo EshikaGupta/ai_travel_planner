@@ -25,6 +25,7 @@ from option_scoring import (
     compact_hotel_options,
     rank_flight_options,
     rank_hotel_options,
+    budget_candidate_combinations,
 )
 
 def _format_weather_response(current_data, forecast_data):
@@ -550,6 +551,25 @@ def supervisor_agent(state: TravelState):
         trip_constraints = parsed.trip_constraints.model_dump()
         reasoning = parsed.reasoning
     trip_constraints = normalize_trip_dates(trip_constraints)
+
+    # For a complete trip request with a route and usable dates, fetch flight
+    # and hotel options as part of the first result screen. This is deterministic
+    # routing; it does not add another LLM call.
+    if parsed.request_type == "itinerary_planning":
+        has_route = bool(
+            trip_constraints.get("origin") and trip_constraints.get("destination")
+        )
+        has_dates = bool(
+            trip_constraints.get("departure_date")
+            and (
+                trip_constraints.get("return_date")
+                or trip_constraints.get("duration")
+            )
+        )
+        if has_route and has_dates:
+            for required_agent in ("flight_agent", "hotel_agent"):
+                if required_agent not in selected:
+                    selected.insert(0, required_agent)
 
     return {
         "selected_agents": selected,
@@ -1152,31 +1172,35 @@ def compact_hotel_results(properties, limit=8):
 
 def format_hotel_markdown(hotels, check_in, check_out):
     """Create concise human-readable hotel results."""
-
     if not hotels:
-        return "No priced hotel options were found."
+        return "No hotel options were found."
 
     lines = [
         f"## Hotel options ({check_in} to {check_out})",
         f"Showing {len(hotels)} shortlisted hotels.",
     ]
-
     for index, hotel in enumerate(hotels, start=1):
+        total_price = hotel.get("total_price")
+        nightly_price = hotel.get("nightly_price")
+        total_text = f"₹{total_price:,.0f}" if total_price is not None else "Price not provided"
+        nightly_text = f"₹{nightly_price:,.0f}" if nightly_price is not None else "Price not provided"
         lines.append(
             f"""
-### {index}. {hotel['name']}
-- **Total stay:** ₹{hotel['total_price']:,}
-- **Per night:** ₹{hotel['nightly_price']:,}
-- **Rating:** {hotel['rating'] or 'Not available'}
-- **Reviews:** {hotel['reviews'] or 'Not available'}
-- **Category:** {hotel['hotel_class'] or 'Not available'}
-- **Amenities:** {', '.join(hotel['amenities']) or 'Not specified'}
-- **Description:** {hotel['description']}
-- **Website:** {hotel['link'] or 'Not available'}
+### {index}. {hotel.get('name', 'Unknown hotel')}
+- **Total stay:** {total_text}
+- **Per night:** {nightly_text}
+- **Rating:** {hotel.get('rating') or 'Not available'}
+- **Reviews:** {hotel.get('reviews') or 'Not available'}
+- **Category:** {hotel.get('hotel_class') or 'Not available'}
+- **Location:** {hotel.get('location') or 'Not provided'}
+- **Amenities:** {', '.join(hotel.get('amenities') or []) or 'Not specified'}
+- **Description:** {hotel.get('description') or 'Not provided'}
+- **Website:** {hotel.get('link') or 'Not available'}
+- **Recommendation score:** {hotel.get('score', 'Not available')}/100
 """
         )
-
     return "\n".join(lines)
+
 
 @traceable(name="Hotel Agent", run_type="chain")
 async def hotel_agent(state: TravelState):
@@ -1302,6 +1326,135 @@ async def weather_agent(state: TravelState):
     }
 
 # ============================================================
+# OPTION RECOMMENDATION AND USER SELECTION
+# ============================================================
+
+def option_recommendation_node(state: TravelState):
+    """Rank fetched candidates and prepare suggestions without auto-selecting."""
+    flight_options = state.get("flight_options") or []
+    hotel_options = state.get("hotel_options") or []
+
+    round_trip = [
+        item for item in flight_options
+        if item.get("direction") == "round_trip" and item.get("selectable", True)
+    ]
+    outbound = [
+        item for item in flight_options
+        if item.get("direction") == "outbound" and item.get("selectable", True)
+    ]
+    returning = [
+        item for item in flight_options
+        if item.get("direction") == "return" and item.get("selectable", True)
+    ]
+    selectable_hotels = [
+        item for item in hotel_options
+        if item.get("total_price") is not None or item.get("rating") is not None
+    ]
+
+    recommended_flight = round_trip[0] if round_trip else None
+    recommended_outbound = outbound[0] if outbound else None
+    recommended_return = returning[0] if returning else None
+    recommended_hotel = selectable_hotels[0] if selectable_hotels else None
+
+    budget = (state.get("trip_constraints") or {}).get("budget")
+    combinations = budget_candidate_combinations(
+        round_trip,
+        selectable_hotels,
+        budget,
+        flexibility=state.get("budget_flexibility", 0.15),
+    )
+
+    requires_selection = bool(
+        "itinerary_agent" in (state.get("selected_agents") or [])
+        and (round_trip or outbound or returning or selectable_hotels)
+    )
+
+    return {
+        "flight_options": flight_options,
+        "hotel_options": hotel_options,
+        "recommended_flight": recommended_flight,
+        "recommended_outbound_flight": recommended_outbound,
+        "recommended_return_flight": recommended_return,
+        "recommended_hotel": recommended_hotel,
+        "budget_candidate_combinations": combinations,
+        "options_selection_required": requires_selection,
+    }
+
+
+def human_option_selection_agent(state: TravelState):
+    """Pause for explicit user choice; validate IDs against fetched candidates."""
+    selection = interrupt({
+        "kind": "option_selection",
+        "question": "Choose your flight and hotel, or keep the AI recommendations.",
+        "flight_options": state.get("flight_options", []),
+        "hotel_options": state.get("hotel_options", []),
+        "recommended_flight": state.get("recommended_flight"),
+        "recommended_outbound_flight": state.get("recommended_outbound_flight"),
+        "recommended_return_flight": state.get("recommended_return_flight"),
+        "recommended_hotel": state.get("recommended_hotel"),
+        "budget_candidate_combinations": state.get("budget_candidate_combinations", []),
+    })
+    selection = selection if isinstance(selection, dict) else {}
+
+    flight_options = state.get("flight_options") or []
+    hotel_options = state.get("hotel_options") or []
+    flight_by_id = {item.get("id"): item for item in flight_options}
+    hotel_by_id = {item.get("id"): item for item in hotel_options}
+
+    round_trip = [
+        item for item in flight_options
+        if item.get("direction") == "round_trip" and item.get("selectable", True)
+    ]
+    outbound = [
+        item for item in flight_options
+        if item.get("direction") == "outbound" and item.get("selectable", True)
+    ]
+    returning = [
+        item for item in flight_options
+        if item.get("direction") == "return" and item.get("selectable", True)
+    ]
+
+    selected_flight = None
+    selected_outbound = None
+    selected_return = None
+
+    if round_trip:
+        flight_id = selection.get("flight_id") or (state.get("recommended_flight") or {}).get("id")
+        selected_flight = flight_by_id.get(flight_id)
+        if selected_flight is None:
+            raise ValueError("Selected flight is not part of the fetched flight options.")
+    else:
+        if outbound:
+            outbound_id = selection.get("outbound_flight_id") or (state.get("recommended_outbound_flight") or {}).get("id")
+            selected_outbound = flight_by_id.get(outbound_id)
+            if selected_outbound is None:
+                raise ValueError("Selected outbound flight is not part of the fetched options.")
+        if returning:
+            return_id = selection.get("return_flight_id") or (state.get("recommended_return_flight") or {}).get("id")
+            selected_return = flight_by_id.get(return_id)
+            if selected_return is None:
+                raise ValueError("Selected return flight is not part of the fetched options.")
+
+    selected_hotel = None
+    if hotel_options:
+        hotel_id = selection.get("hotel_id") or (state.get("recommended_hotel") or {}).get("id")
+        selected_hotel = hotel_by_id.get(hotel_id)
+        if selected_hotel is None:
+            raise ValueError("Selected hotel is not part of the fetched hotel options.")
+
+    return {
+        "selected_flight": selected_flight,
+        "selected_outbound_flight": selected_outbound,
+        "selected_return_flight": selected_return,
+        "selected_hotel": selected_hotel,
+        "flight_selection_status": "selected" if (selected_flight or selected_outbound or selected_return) else "not_available",
+        "hotel_selection_status": "selected" if selected_hotel else "not_available",
+        "options_selection_required": False,
+        "messages": [AIMessage(content="User selected flight and hotel options.")],
+    }
+
+
+# ============================================================
 # BUDGET AGENT
 # ============================================================
 @traceable(name="Budget Agent", run_type="chain")
@@ -1321,13 +1474,32 @@ def budget_agent(state: TravelState):
     print(state.get("weather_results"))
     print("=========================================\n")
 
-    hotel_options = state.get("hotel_options", [])
+    selected_flights = {
+        "round_trip": state.get("selected_flight"),
+        "outbound": state.get("selected_outbound_flight"),
+        "return": state.get("selected_return_flight"),
+    }
+    selected_flights = {key: value for key, value in selected_flights.items() if value}
+    selected_hotel = state.get("selected_hotel")
 
-    hotel_context = json.dumps(
-        hotel_options,
-        ensure_ascii=False,
+    flight_context = (
+        json.dumps(selected_flights, ensure_ascii=False)
+        if selected_flights
+        else state.get("flight_results", "")
     )
-    budget_prompt = get_prompt(budget, user_query=state['user_query'], trip_constraints=state.get('trip_constraints', {}), flight_results=state.get('flight_results', ''), hotel_context=hotel_context, weather_results=state.get('weather_results', ''))
+    hotel_context = (
+        json.dumps([selected_hotel], ensure_ascii=False)
+        if selected_hotel
+        else json.dumps(state.get("hotel_options", []), ensure_ascii=False)
+    )
+    budget_prompt = get_prompt(
+        budget,
+        user_query=state["user_query"],
+        trip_constraints=state.get("trip_constraints", {}),
+        flight_results=flight_context,
+        hotel_context=hotel_context,
+        weather_results=state.get("weather_results", ""),
+    )
 
     result = _llm_text(
         "You are a practical travel budget analyst. Analyze overall trip affordability only; do not create an itinerary or independently plan flights/hotels.",
@@ -1370,12 +1542,27 @@ def itinerary_agent(state: TravelState):
 
     print("\nBudget Results:")
     print(state.get("budget_results"))
-    hotel_options = state.get("hotel_options", [])
-
-    selected_hotels = hotel_options[:3]
+    selected_flights = {
+        "round_trip": state.get("selected_flight"),
+        "outbound": state.get("selected_outbound_flight"),
+        "return": state.get("selected_return_flight"),
+    }
+    selected_flights = {key: value for key, value in selected_flights.items() if value}
+    selected_hotel = state.get("selected_hotel")
+    print("Selected flight(s):", selected_flights)
+    print("Selected hotel:", selected_hotel)
     print("===========================================\n")
 
-    itinerary_prompt=get_prompt(itinerary, user_query=state['user_query'], trip_constraints=state.get('trip_constraints', {}), flight_results=state.get('flight_results', ''), selected_hotels=selected_hotels, weather_results=state.get('weather_results', ''), budget_results=state.get('budget_results', ''))
+    itinerary_prompt = get_prompt(
+        itinerary,
+        user_query=state["user_query"],
+        trip_constraints=state.get("trip_constraints", {}),
+        flight_results=state.get("flight_results", ""),
+        selected_flights=selected_flights,
+        selected_hotels=[selected_hotel] if selected_hotel else [],
+        weather_results=state.get("weather_results", ""),
+        budget_results=state.get("budget_results", ""),
+    )
 
     result = _llm_text(
         "You are an expert itinerary planner. This agent is only used for explicit trip-planning requests.",
