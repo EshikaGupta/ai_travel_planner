@@ -206,8 +206,10 @@ def normalize_flight_options(
                 layovers = record.get("layovers")
                 if isinstance(layovers, list):
                     stops = len(layovers)
-                elif legs:
+                elif legs and direction in ("outbound", "return"):
                     stops = max(0, len(legs) - 1)
+                # For a round-trip record, leg count may include both
+                # outbound and return segments; do not infer stops from it.
 
             raw_price = _first(record, ("price.amount", "price.value", "price.extracted", "price", "total_price", "fare", "amount"))
             if isinstance(raw_price, dict):
