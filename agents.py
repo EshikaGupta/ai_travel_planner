@@ -1250,7 +1250,7 @@ async def hotel_agent(state: TravelState):
         # Filter and retain only five hotels.
         hotel_options = compact_hotel_results(
             properties,
-            limit=5,
+            limit=8,
         )
 
         # Convert to readable Markdown.
@@ -1499,6 +1499,13 @@ def budget_agent(state: TravelState):
         flight_results=flight_context,
         hotel_context=hotel_context,
         weather_results=state.get("weather_results", ""),
+        budget_flexibility=round(
+            float(state.get("budget_flexibility", 0.15)) * 100
+        ),
+        budget_candidate_combinations=json.dumps(
+            state.get("budget_candidate_combinations", []),
+            ensure_ascii=False,
+        ),
     )
 
     result = _llm_text(
