@@ -1415,6 +1415,19 @@ def option_recommendation_node(state: TravelState):
         "recommended_hotel": recommended_hotel,
         "budget_candidate_combinations": combinations,
         "recommendation_notes": {
+            "budget": (
+                f"At least one flight + hotel combination is within the stated budget "
+                f"or its {round(float(state.get('budget_flexibility', 0.15)) * 100)}% flexibility."
+                if combinations
+                else (
+                    "No comparable flight + hotel subtotal could be confirmed within "
+                    "the flexible budget. Some prices may be missing, currencies may "
+                    "differ, or every comparable combination may exceed the limit. "
+                    "Review the individual prices before confirming."
+                    if budget else
+                    "No overall budget was provided, so combinations are not budget-filtered."
+                )
+            ),
             "flight": (
                 "Ranked using only returned price, duration and stop information. "
                 "No preferred airline or departure time was assumed."
