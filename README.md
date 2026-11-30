@@ -12,10 +12,13 @@ The project also includes **LangSmith tracing** for inspecting graph execution, 
 - **Flight search:** Integrates with a Google Flights MCP server. It resolves city, country, or airport inputs to IATA codes using an OurAirports-based local data cache, searches round-trip flights, and falls back to separate outbound and return one-way searches if usable round-trip data is unavailable.
 - **Accommodation research:** Uses the hosted Google Hotels MCP endpoint to search for relevant accommodation information and formats returned search results for display.
 - **Weather information:** Includes a custom OpenWeatherMap MCP server with current-weather and forecast tools.
-- **Budget analysis:** Uses an LLM to assess overall trip affordability, cost categories, risk areas, and potential savings based on the request and available specialist results.
+- **Budget-aware recommendations:** A deterministic scoring layer ranks fetched flight and hotel candidates using only provider-returned fields; missing attributes are not invented or treated as zero.
+- **User-controlled flight and hotel selection:** The first results screen lets users accept AI recommendations or select any other fetched option. Selected options are validated and passed downstream; the AI never silently books or replaces a user's choice.
+- **Flexible budget planning:** Users can set 10–20% budget headroom (15% default). Flight + hotel subtotals are only compared when the stated budget currency and both provider currencies explicitly match, and are never mislabeled as the full trip cost.
+- **Budget analysis:** Uses the selected flight/hotel choices, trip constraints, weather, and comparable candidate combinations to assess costs, risk areas, and potential savings.
 - **Itinerary generation:** Creates a structured trip plan using the user's request, constraints, and available specialist outputs.
 - **Human-in-the-loop review:** Uses a LangGraph interrupt to pause for approval or feedback on the draft itinerary. A final-response agent produces the user-facing response after the review decision.
-- **Conversation checkpointing:** Supports PostgreSQL-backed LangGraph checkpoint persistence when `DATABASE_URL` is configured. Without it, the graph runs without PostgreSQL checkpoint persistence.
+- **Conversation checkpointing:** Uses PostgreSQL-backed LangGraph checkpoint persistence when `DATABASE_URL` is configured. Without it, local development uses an in-memory checkpointer so selection/approval interrupts can resume; in-memory checkpoints are lost when the process restarts.
 - **Multiple LLM providers:** Supports Google Gemini and Groq. The Streamlit interface allows the user to select the provider.
 - **LangSmith observability:** Uses `@traceable` spans and LangGraph/LangChain tracing to inspect supervisor, specialist-agent, structured LLM, and MCP tool execution.
 - **Streamlit interface:** Includes example trip prompts, recent-trip session history, agent outputs, human approval controls, final response display, and response download.
@@ -26,11 +29,13 @@ The application is implemented as a LangGraph state graph.
 
 1. **Input and guardrail:** The supervisor checks whether the request is travel-related.
 2. **Supervisor:** Classifies the request, extracts trip constraints, and chooses the agents required for the user's primary intent.
-3. **Parallel specialist stage:** Selected flight, hotel, and weather agents execute concurrently. Each specialist returns its result into the shared graph state.
-4. **Budget stage:** When selected, the budget agent reviews the user's budget and the available research results.
-5. **Itinerary stage:** When selected, the itinerary agent generates a draft using the request, constraints, and specialist outputs.
-6. **Human approval:** The graph pauses with an interrupt so the user can approve the draft or provide feedback.
-7. **Final response:** The final-response agent creates a polished response based on the approval decision and feedback.
+3. **Parallel specialist stage:** Selected flight, hotel, and weather agents execute concurrently. Flight and hotel agents retain structured candidate options alongside readable summaries.
+4. **Recommendation stage:** Python ranks candidates using available price, duration, stops, guest rating, and review-count data. No personal airline or time preference is assumed.
+5. **User selection:** For complete trip plans, LangGraph pauses so the user can independently choose a flight and hotel or accept the AI recommendations. Candidate IDs are validated before the graph resumes.
+6. **Budget stage:** When selected, the budget agent evaluates the user's chosen options. A configurable 10–20% headroom can be used for planning, but it does not imply spending approval.
+7. **Itinerary stage:** The itinerary agent receives the user's selected flight and hotel, not the AI's unselected alternatives.
+8. **Human approval:** The graph pauses again so the user can approve the draft or provide itinerary feedback.
+9. **Final response:** The final-response agent creates a polished response based on the approval decision and feedback.
 
 The graph uses conditional routing to avoid running specialist agents that are not needed. Flight, hotel, and weather work is performed in parallel; budget and itinerary work run downstream so they can use the specialist results.
 

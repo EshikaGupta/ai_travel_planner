@@ -20,6 +20,14 @@ from mcp_client import (
 from state import TravelState
 from airport_resolver import resolve_airports
 from config import get_llm, get_active_provider
+from option_scoring import (
+    normalize_flight_options,
+    compact_hotel_options,
+    rank_flight_options,
+    rank_hotel_options,
+    budget_candidate_combinations,
+    format_flight_options,
+)
 
 def _format_weather_response(current_data, forecast_data):
 
@@ -545,6 +553,25 @@ def supervisor_agent(state: TravelState):
         reasoning = parsed.reasoning
     trip_constraints = normalize_trip_dates(trip_constraints)
 
+    # For a complete trip request with a route and usable dates, fetch flight
+    # and hotel options as part of the first result screen. This is deterministic
+    # routing; it does not add another LLM call.
+    if parsed.request_type == "itinerary_planning":
+        has_route = bool(
+            trip_constraints.get("origin") and trip_constraints.get("destination")
+        )
+        has_dates = bool(
+            trip_constraints.get("departure_date")
+            and (
+                trip_constraints.get("return_date")
+                or trip_constraints.get("duration")
+            )
+        )
+        if has_route and has_dates:
+            for required_agent in ("flight_agent", "hotel_agent"):
+                if required_agent not in selected:
+                    selected.insert(0, required_agent)
+
     return {
         "selected_agents": selected,
         "trip_constraints": trip_constraints,
@@ -554,7 +581,8 @@ def supervisor_agent(state: TravelState):
                 content="Supervisor created the agent plan."
             )
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        # The allowed-request path invokes the guardrail LLM and supervisor LLM.
+        "llm_calls": state.get("llm_calls", 0) + 2,
     }
 
 
@@ -594,6 +622,7 @@ async def flight_agent(state: TravelState):
 
         return {
             "flight_results": result,
+            "flight_options": [],
             "messages": [
                 AIMessage(content="Flight search requires origin and destination.")
             ],
@@ -822,6 +851,7 @@ async def flight_agent(state: TravelState):
     # ------------------------------------------------------------
 
     round_trip_results = []
+    raw_round_trip_payloads = []
 
     max_combinations = 8
     combinations = [
@@ -856,6 +886,9 @@ async def flight_agent(state: TravelState):
             usable, result_text = _usable_flight_result(raw_result)
 
             if usable:
+                raw_round_trip_payloads.append(
+                    raw_result.data if hasattr(raw_result, "data") else raw_result
+                )
                 round_trip_results.append(
                     f"### Round trip: {origin_code} -> {destination_code}\n"
                     f"Origin airport: {origin_airport.name}\n"
@@ -898,6 +931,7 @@ async def flight_agent(state: TravelState):
     # ------------------------------------------------------------
 
     fallback_one_way_results = []
+    raw_fallback_payloads = []
 
     if not round_trip_results:
         print(
@@ -943,6 +977,11 @@ async def flight_agent(state: TravelState):
                 outbound_usable, outbound_text = _usable_flight_result(
                     raw_outbound
                 )
+                if outbound_usable:
+                    raw_fallback_payloads.append({
+                        "__direction__": "outbound",
+                        "__payload__": raw_outbound.data if hasattr(raw_outbound, "data") else raw_outbound,
+                    })
 
                 if not outbound_usable:
                     outbound_text = ""
@@ -978,6 +1017,11 @@ async def flight_agent(state: TravelState):
                 return_usable, return_text = _usable_flight_result(
                     raw_return
                 )
+                if return_usable:
+                    raw_fallback_payloads.append({
+                        "__direction__": "return",
+                        "__payload__": raw_return.data if hasattr(raw_return, "data") else raw_return,
+                    })
 
                 if not return_usable:
                     return_text = ""
@@ -1031,25 +1075,50 @@ async def flight_agent(state: TravelState):
     print("===========================================\n")
 
     # ------------------------------------------------------------
-    # LLM formatting
-    # ------------------------------------------------------------
-    flight_prompt=get_prompt(flight, query=query, constraints=constraints, origin_input=origin_input, origin_airports=[airport.iata for airport in origin_airports], destination_input=destination_input, destination_airports=[airport.iata for airport in destination_airports], departure_date=departure_date, return_date=return_date, search_mode=search_mode, combined_flight_data=combined_flight_data[:16000])
+    # Prefer deterministic formatting whenever structured candidate records
+    # could be recovered. The LLM formatter is retained only as a fallback for
+    # provider payloads that the normalizer cannot interpret.
+    raw_payloads = raw_round_trip_payloads or raw_fallback_payloads
+    flight_options = normalize_flight_options(raw_payloads, search_mode)
+    flight_options = rank_flight_options(flight_options)
+    for option_index, option in enumerate(flight_options, start=1):
+        option["id"] = f"flight-{option_index}"
 
-    try:
-        result = await _llm_text_async(
-            "You are a flight search and comparison specialist. "
-            "Use only verified MCP flight data and never fabricate flight details. "
-            "Prefer round-trip results; one-way data is fallback only.",
-            flight_prompt,
+    flight_format_llm_calls = 0
+    if flight_options:
+        result = format_flight_options(
+            flight_options,
+            departure_date=departure_date,
+            return_date=return_date,
         )
-
-    except Exception as exc:
-        print(
-            f"Flight result formatting failed: "
-            f"{type(exc).__name__}: {exc}"
+    else:
+        flight_prompt = get_prompt(
+            flight,
+            query=query,
+            constraints=constraints,
+            origin_input=origin_input,
+            origin_airports=[airport.iata for airport in origin_airports],
+            destination_input=destination_input,
+            destination_airports=[airport.iata for airport in destination_airports],
+            departure_date=departure_date,
+            return_date=return_date,
+            search_mode=search_mode,
+            combined_flight_data=combined_flight_data[:16000],
         )
-
-        result = combined_flight_data
+        flight_format_llm_calls = 1
+        try:
+            result = await _llm_text_async(
+                "You are a flight search and comparison specialist. "
+                "Use only verified MCP flight data and never fabricate flight details. "
+                "Prefer round-trip results; one-way data is fallback only.",
+                flight_prompt,
+            )
+        except Exception as exc:
+            print(
+                f"Flight result formatting failed: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            result = combined_flight_data
 
     print("\n========== FLIGHT AGENT OUTPUT ==========")
     print(result)
@@ -1057,10 +1126,11 @@ async def flight_agent(state: TravelState):
 
     return {
         "flight_results": result,
+        "flight_options": flight_options,
         "messages": [
             AIMessage(content="Flight agent completed.")
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "llm_calls": state.get("llm_calls", 0) + flight_format_llm_calls,
     }
 
 
@@ -1114,74 +1184,44 @@ def extract_hotel_properties(data):
     return []
 
 
-def compact_hotel_results(properties, limit=5):
-    """Keep only useful hotel fields and rank by total price."""
-
-    hotels = []
-
-    for hotel in properties:
-        total_rate = hotel.get("totalRate") or {}
-        nightly_rate = hotel.get("ratePerNight") or {}
-
-        total_price = total_rate.get("extractedLowest")
-
-        # Ignore hotels without a usable price.
-        if total_price is None:
-            continue
-
-        hotels.append({
-            "name": hotel.get("name", "Unknown hotel"),
-            "description": (hotel.get("description") or "")[:200],
-            "rating": hotel.get("overallRating"),
-            "reviews": hotel.get("reviews"),
-            "hotel_class": hotel.get("hotelClass"),
-            "total_price": total_price,
-            "nightly_price": nightly_rate.get("extractedLowest"),
-            "amenities": (hotel.get("amenities") or [])[:5],
-            "link": hotel.get("link"),
-        })
-
-    # Remove duplicate hotel names.
-    unique_hotels = {}
-    for hotel in hotels:
-        unique_hotels.setdefault(hotel["name"], hotel)
-
-    # Cheapest first.
-    hotels = sorted(
-        unique_hotels.values(),
-        key=lambda h: h["total_price"]
+def compact_hotel_results(properties, limit=8):
+    """Normalize and score the fetched hotel candidates without choosing one."""
+    return rank_hotel_options(
+        compact_hotel_options(properties, limit=limit)
     )
-
-    return hotels[:limit]
 
 
 def format_hotel_markdown(hotels, check_in, check_out):
     """Create concise human-readable hotel results."""
-
     if not hotels:
-        return "No priced hotel options were found."
+        return "No hotel options were found."
 
     lines = [
         f"## Hotel options ({check_in} to {check_out})",
         f"Showing {len(hotels)} shortlisted hotels.",
     ]
-
     for index, hotel in enumerate(hotels, start=1):
+        total_price = hotel.get("total_price")
+        nightly_price = hotel.get("nightly_price")
+        total_text = f"₹{total_price:,.0f}" if total_price is not None else "Price not provided"
+        nightly_text = f"₹{nightly_price:,.0f}" if nightly_price is not None else "Price not provided"
         lines.append(
             f"""
-### {index}. {hotel['name']}
-- **Total stay:** ₹{hotel['total_price']:,}
-- **Per night:** ₹{hotel['nightly_price']:,}
-- **Rating:** {hotel['rating'] or 'Not available'}
-- **Reviews:** {hotel['reviews'] or 'Not available'}
-- **Category:** {hotel['hotel_class'] or 'Not available'}
-- **Amenities:** {', '.join(hotel['amenities']) or 'Not specified'}
-- **Description:** {hotel['description']}
-- **Website:** {hotel['link'] or 'Not available'}
+### {index}. {hotel.get('name', 'Unknown hotel')}
+- **Total stay:** {total_text}
+- **Per night:** {nightly_text}
+- **Rating:** {hotel.get('rating') or 'Not available'}
+- **Reviews:** {hotel.get('reviews') or 'Not available'}
+- **Category:** {hotel.get('hotel_class') or 'Not available'}
+- **Location:** {hotel.get('location') or 'Not provided'}
+- **Amenities:** {', '.join(hotel.get('amenities') or []) or 'Not specified'}
+- **Description:** {hotel.get('description') or 'Not provided'}
+- **Website:** {hotel.get('link') or 'Not available'}
+- **Recommendation score:** {hotel.get('score', 'Not available')}/100
 """
         )
-
     return "\n".join(lines)
+
 
 @traceable(name="Hotel Agent", run_type="chain")
 async def hotel_agent(state: TravelState):
@@ -1231,7 +1271,7 @@ async def hotel_agent(state: TravelState):
         # Filter and retain only five hotels.
         hotel_options = compact_hotel_results(
             properties,
-            limit=5,
+            limit=8,
         )
 
         # Convert to readable Markdown.
@@ -1307,6 +1347,195 @@ async def weather_agent(state: TravelState):
     }
 
 # ============================================================
+# OPTION RECOMMENDATION AND USER SELECTION
+# ============================================================
+
+def option_recommendation_node(state: TravelState):
+    """Rank fetched candidates and prepare suggestions without auto-selecting."""
+    flight_options = state.get("flight_options") or []
+    hotel_options = state.get("hotel_options") or []
+
+    round_trip = [
+        item for item in flight_options
+        if item.get("direction") == "round_trip" and item.get("selectable", True)
+    ]
+    outbound = [
+        item for item in flight_options
+        if item.get("direction") == "outbound" and item.get("selectable", True)
+    ]
+    returning = [
+        item for item in flight_options
+        if item.get("direction") == "return" and item.get("selectable", True)
+    ]
+    priced_hotels = [item for item in hotel_options if item.get("total_price") is not None]
+    recommendable_hotels = priced_hotels or [
+        item for item in hotel_options if item.get("rating") is not None
+    ]
+    selectable_hotels = [
+        item for item in hotel_options
+        if item.get("name") and item.get("name") != "Unknown hotel"
+    ]
+
+    def has_scoring_data(option):
+        return any(value is not None for value in (option.get("score_breakdown") or {}).values())
+
+    recommended_flight = round_trip[0] if round_trip and has_scoring_data(round_trip[0]) else None
+    recommended_outbound = outbound[0] if outbound and has_scoring_data(outbound[0]) else None
+    recommended_return = returning[0] if returning and has_scoring_data(returning[0]) else None
+    recommended_hotel = recommendable_hotels[0] if recommendable_hotels else None
+
+    budget = (state.get("trip_constraints") or {}).get("budget")
+    combinations = budget_candidate_combinations(
+        round_trip,
+        priced_hotels,
+        budget,
+        flexibility=state.get("budget_flexibility", 0.15),
+    )
+
+    # If a same-currency flight + hotel combination fits the flexible budget,
+    # recommend the strongest combination rather than two individually strong
+    # options whose combined subtotal may be less sensible.
+    if combinations:
+        best = combinations[0]
+        flight_by_id = {item.get("id"): item for item in round_trip}
+        hotel_by_id = {item.get("id"): item for item in selectable_hotels}
+        recommended_flight = flight_by_id.get(best.get("flight_id"), recommended_flight)
+        recommended_hotel = hotel_by_id.get(best.get("hotel_id"), recommended_hotel)
+
+    requires_selection = bool(
+        "itinerary_agent" in (state.get("selected_agents") or [])
+        and (round_trip or outbound or returning or selectable_hotels)
+    )
+
+    return {
+        "flight_options": flight_options,
+        "hotel_options": hotel_options,
+        "recommended_flight": recommended_flight,
+        "recommended_outbound_flight": recommended_outbound,
+        "recommended_return_flight": recommended_return,
+        "recommended_hotel": recommended_hotel,
+        "budget_candidate_combinations": combinations,
+        "recommendation_notes": {
+            "budget": (
+                f"At least one flight + hotel combination is within the stated budget "
+                f"or its {round(float(state.get('budget_flexibility', 0.15)) * 100)}% flexibility."
+                if combinations
+                else (
+                    "No comparable flight + hotel subtotal could be confirmed within "
+                    "the flexible budget. Some prices may be missing, currencies may "
+                    "differ, or every comparable combination may exceed the limit. "
+                    "Review the individual prices before confirming."
+                    if budget else
+                    "No overall budget was provided, so combinations are not budget-filtered."
+                )
+            ),
+            "flight": (
+                "Ranked using only returned price, duration and stop information. "
+                "No preferred airline or departure time was assumed."
+                if recommended_flight or recommended_outbound or recommended_return
+                else "No structured flight candidate was available to score."
+            ),
+            "hotel": (
+                "Ranked using returned total price, guest rating and review count. "
+                "Unpriced hotels remain visible but are not preferred over priced options."
+                if recommended_hotel
+                else "No sufficiently detailed hotel candidate was available to score."
+            ),
+        },
+        "options_selection_required": requires_selection,
+    }
+
+
+def human_option_selection_agent(state: TravelState):
+    """Pause for explicit user choice; validate IDs against fetched candidates."""
+    selection = interrupt({
+        "kind": "option_selection",
+        "question": "Choose your flight and hotel, or keep the AI recommendations.",
+        "flight_options": state.get("flight_options", []),
+        "hotel_options": state.get("hotel_options", []),
+        "recommended_flight": state.get("recommended_flight"),
+        "recommended_outbound_flight": state.get("recommended_outbound_flight"),
+        "recommended_return_flight": state.get("recommended_return_flight"),
+        "recommended_hotel": state.get("recommended_hotel"),
+        "budget_candidate_combinations": state.get("budget_candidate_combinations", []),
+    })
+    selection = selection if isinstance(selection, dict) else {}
+
+    flight_options = state.get("flight_options") or []
+    hotel_options = state.get("hotel_options") or []
+    flight_by_id = {item.get("id"): item for item in flight_options}
+    hotel_by_id = {item.get("id"): item for item in hotel_options}
+
+    round_trip = [
+        item for item in flight_options
+        if item.get("direction") == "round_trip" and item.get("selectable", True)
+    ]
+    outbound = [
+        item for item in flight_options
+        if item.get("direction") == "outbound" and item.get("selectable", True)
+    ]
+    returning = [
+        item for item in flight_options
+        if item.get("direction") == "return" and item.get("selectable", True)
+    ]
+
+    selected_flight = None
+    selected_outbound = None
+    selected_return = None
+
+    if round_trip:
+        flight_id = (
+            selection.get("flight_id")
+            or (state.get("recommended_flight") or {}).get("id")
+            or round_trip[0].get("id")
+        )
+        selected_flight = flight_by_id.get(flight_id)
+        if selected_flight is None:
+            raise ValueError("Selected flight is not part of the fetched flight options.")
+    else:
+        if outbound:
+            outbound_id = (
+                selection.get("outbound_flight_id")
+                or (state.get("recommended_outbound_flight") or {}).get("id")
+                or outbound[0].get("id")
+            )
+            selected_outbound = flight_by_id.get(outbound_id)
+            if selected_outbound is None:
+                raise ValueError("Selected outbound flight is not part of the fetched options.")
+        if returning:
+            return_id = (
+                selection.get("return_flight_id")
+                or (state.get("recommended_return_flight") or {}).get("id")
+                or returning[0].get("id")
+            )
+            selected_return = flight_by_id.get(return_id)
+            if selected_return is None:
+                raise ValueError("Selected return flight is not part of the fetched options.")
+
+    selected_hotel = None
+    if hotel_options:
+        hotel_id = (
+            selection.get("hotel_id")
+            or (state.get("recommended_hotel") or {}).get("id")
+            or hotel_options[0].get("id")
+        )
+        selected_hotel = hotel_by_id.get(hotel_id)
+        if selected_hotel is None:
+            raise ValueError("Selected hotel is not part of the fetched hotel options.")
+
+    return {
+        "selected_flight": selected_flight,
+        "selected_outbound_flight": selected_outbound,
+        "selected_return_flight": selected_return,
+        "selected_hotel": selected_hotel,
+        "flight_selection_status": "selected" if (selected_flight or selected_outbound or selected_return) else "not_available",
+        "hotel_selection_status": "selected" if selected_hotel else "not_available",
+        "options_selection_required": False,
+        "messages": [AIMessage(content="User selected flight and hotel options.")],
+    }
+
+
+# ============================================================
 # BUDGET AGENT
 # ============================================================
 @traceable(name="Budget Agent", run_type="chain")
@@ -1326,13 +1555,39 @@ def budget_agent(state: TravelState):
     print(state.get("weather_results"))
     print("=========================================\n")
 
-    hotel_options = state.get("hotel_options", [])
+    selected_flights = {
+        "round_trip": state.get("selected_flight"),
+        "outbound": state.get("selected_outbound_flight"),
+        "return": state.get("selected_return_flight"),
+    }
+    selected_flights = {key: value for key, value in selected_flights.items() if value}
+    selected_hotel = state.get("selected_hotel")
 
-    hotel_context = json.dumps(
-        hotel_options,
-        ensure_ascii=False,
+    flight_context = (
+        json.dumps(selected_flights, ensure_ascii=False)
+        if selected_flights
+        else state.get("flight_results", "")
     )
-    budget_prompt = get_prompt(budget, user_query=state['user_query'], trip_constraints=state.get('trip_constraints', {}), flight_results=state.get('flight_results', ''), hotel_context=hotel_context, weather_results=state.get('weather_results', ''))
+    hotel_context = (
+        json.dumps([selected_hotel], ensure_ascii=False)
+        if selected_hotel
+        else json.dumps(state.get("hotel_options", []), ensure_ascii=False)
+    )
+    budget_prompt = get_prompt(
+        budget,
+        user_query=state["user_query"],
+        trip_constraints=state.get("trip_constraints", {}),
+        flight_results=flight_context,
+        hotel_context=hotel_context,
+        weather_results=state.get("weather_results", ""),
+        budget_flexibility=round(
+            float(state.get("budget_flexibility", 0.15)) * 100
+        ),
+        budget_candidate_combinations=json.dumps(
+            state.get("budget_candidate_combinations", []),
+            ensure_ascii=False,
+        ),
+    )
 
     result = _llm_text(
         "You are a practical travel budget analyst. Analyze overall trip affordability only; do not create an itinerary or independently plan flights/hotels.",
@@ -1375,12 +1630,27 @@ def itinerary_agent(state: TravelState):
 
     print("\nBudget Results:")
     print(state.get("budget_results"))
-    hotel_options = state.get("hotel_options", [])
-
-    selected_hotels = hotel_options[:3]
+    selected_flights = {
+        "round_trip": state.get("selected_flight"),
+        "outbound": state.get("selected_outbound_flight"),
+        "return": state.get("selected_return_flight"),
+    }
+    selected_flights = {key: value for key, value in selected_flights.items() if value}
+    selected_hotel = state.get("selected_hotel")
+    print("Selected flight(s):", selected_flights)
+    print("Selected hotel:", selected_hotel)
     print("===========================================\n")
 
-    itinerary_prompt=get_prompt(itinerary, user_query=state['user_query'], trip_constraints=state.get('trip_constraints', {}), flight_results=state.get('flight_results', ''), selected_hotels=selected_hotels, weather_results=state.get('weather_results', ''), budget_results=state.get('budget_results', ''))
+    itinerary_prompt = get_prompt(
+        itinerary,
+        user_query=state["user_query"],
+        trip_constraints=state.get("trip_constraints", {}),
+        flight_results=state.get("flight_results", ""),
+        selected_flights=selected_flights,
+        selected_hotels=[selected_hotel] if selected_hotel else [],
+        weather_results=state.get("weather_results", ""),
+        budget_results=state.get("budget_results", ""),
+    )
 
     result = _llm_text(
         "You are an expert itinerary planner. This agent is only used for explicit trip-planning requests.",

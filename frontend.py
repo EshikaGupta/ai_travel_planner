@@ -32,6 +32,7 @@ def init_state():
         "llm_provider": "gemini",
         "latest_result": None,
         "waiting_for_approval": False,
+        "waiting_for_selection": False,
         "history": [],
         "active_history_index": None,
         "query_text": "",
@@ -48,6 +49,63 @@ def init_state():
 def new_thread_id(user_id: str) -> str:
     safe_user = (user_id or "user").strip().replace(" ", "_")
     return f"{safe_user}_{uuid.uuid4().hex[:8]}"
+
+
+def get_interrupt_payload(result):
+    """Return the first LangGraph interrupt payload, if present."""
+    interrupts = result.get("__interrupt__", []) if isinstance(result, dict) else []
+    if not interrupts:
+        return {}
+    item = interrupts[0]
+    value = getattr(item, "value", None)
+    if value is None and isinstance(item, dict):
+        value = item.get("value", item)
+    return value if isinstance(value, dict) else {}
+
+
+def format_flight_option(option):
+    airline = option.get("airline") or "Airline not provided"
+    departure = option.get("departure") or "Departure time unavailable"
+    arrival = option.get("arrival") or "Arrival time unavailable"
+    price = option.get("price")
+    currency = option.get("currency")
+    price_text = (
+        f"{currency} {price:,.0f}" if currency
+        else f"{price:,.0f} (currency not returned)"
+    ) if price is not None else "Price unavailable"
+    duration = option.get("duration")
+    duration_text = f"{duration:g} min" if isinstance(duration, (int, float)) else "Duration unavailable"
+    stops = option.get("stops")
+    stops_text = "Stops unavailable" if stops is None else ("Non-stop" if stops == 0 else f"{int(stops)} stop(s)")
+    route = (
+        f"{option.get('origin')} → {option.get('destination')} | "
+        if option.get("origin") and option.get("destination") else ""
+    )
+    score = option.get("score")
+    score_text = f" · AI score {score}/100" if score is not None else ""
+    direction = option.get("direction")
+    direction_text = f" · {direction.replace('_', ' ').title()}" if direction in ("outbound", "return") else ""
+    return f"{airline} | {route}{departure} → {arrival} | {duration_text} | {stops_text} | {price_text}{score_text}{direction_text}"
+
+
+def format_hotel_option(option):
+    name = option.get("name") or "Hotel name unavailable"
+    rating = option.get("rating")
+    rating_text = f"{rating}/5" if rating is not None else "Rating unavailable"
+    reviews = option.get("reviews")
+    reviews_text = f"{int(reviews):,} reviews" if reviews is not None else "Review count unavailable"
+    hotel_class = option.get("hotel_class")
+    class_text = f"{hotel_class}-star" if hotel_class is not None else "Category not provided"
+    price = option.get("total_price")
+    price_text = f"₹{price:,.0f} total" if price is not None else "Price unavailable"
+    location = option.get("location") or "Location not provided"
+    amenities = ", ".join(option.get("amenities") or []) or "Amenities not provided"
+    score = option.get("score")
+    score_text = f" · AI score {score}/100" if score is not None else ""
+    return (
+        f"{name} | {rating_text} ({reviews_text}) | {class_text} | "
+        f"{location} | {price_text} | {amenities}{score_text}"
+    )
 
 
 init_state()
@@ -468,6 +526,7 @@ with st.sidebar:
         st.session_state.thread_id = new_thread_id(st.session_state.user_id)
         st.session_state.latest_result = None
         st.session_state.waiting_for_approval = False
+        st.session_state.waiting_for_selection = False
         st.session_state.query_text = ""
         st.session_state.active_history_index = None
         st.rerun()
@@ -515,6 +574,7 @@ with st.sidebar:
                 st.session_state.query_text = item["query"]
                 st.session_state.latest_result = item.get("result")
                 st.session_state.waiting_for_approval = item.get("waiting_for_approval", False)
+                st.session_state.waiting_for_selection = item.get("waiting_for_selection", False)
                 st.session_state.thread_id = item.get(
                     "thread_id",
                     st.session_state.thread_id,
@@ -591,6 +651,15 @@ query = st.text_area(
     key="query_text",
 )
 
+budget_flexibility_percent = st.slider(
+    "Budget flexibility",
+    min_value=10,
+    max_value=20,
+    value=15,
+    step=5,
+    help="Allows the AI to consider flight + hotel combinations up to this percentage above your stated budget. You still choose what to spend.",
+)
+
 st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
 
 streamed_this_run = False
@@ -601,6 +670,7 @@ if st.button("🚀 Generate My Travel Plan", type="primary", use_container_width
     else:
         st.session_state.latest_result = None
         st.session_state.waiting_for_approval = False
+        st.session_state.waiting_for_selection = False
 
         config = {"configurable": {"thread_id": st.session_state.thread_id}}
 
@@ -609,9 +679,12 @@ if st.button("🚀 Generate My Travel Plan", type="primary", use_container_width
             "user_id": st.session_state.user_id,
             "user_query": query,
             "flight_results": "",
+            "flight_options": [],
             "hotel_results": "",
+            "hotel_options": [],
             "weather_results": "",
             "budget_results": "",
+            "budget_flexibility": budget_flexibility_percent / 100.0,
             "itinerary": "",
             "final_response": "",
             "llm_calls": 0,
@@ -658,10 +731,17 @@ if st.button("🚀 Generate My Travel Plan", type="primary", use_container_width
                     elif mode == "values" and isinstance(chunk, dict):
                         result = chunk
 
+                interrupt_payload = get_interrupt_payload(result or {})
+                is_selection_pause = interrupt_payload.get("kind") == "option_selection"
+                is_approval_pause = bool(result and "__interrupt__" in result and not is_selection_pause)
                 status.update(
-                    label="⏸️ Waiting for human approval"
-                    if result and "__interrupt__" in result
-                    else "✅ Request completed",
+                    label=(
+                        "⏸️ Choose your flight and hotel"
+                        if is_selection_pause
+                        else "⏸️ Waiting for itinerary approval"
+                        if is_approval_pause
+                        else "✅ Request completed"
+                    ),
                     state="complete",
                     expanded=False,
                 )
@@ -672,9 +752,12 @@ if st.button("🚀 Generate My Travel Plan", type="primary", use_container_width
                 result = None
 
         if result is not None:
-            waiting = "__interrupt__" in result
+            interrupt_payload = get_interrupt_payload(result)
+            waiting_selection = interrupt_payload.get("kind") == "option_selection"
+            waiting_approval = bool("__interrupt__" in result and not waiting_selection)
             st.session_state.latest_result = result
-            st.session_state.waiting_for_approval = waiting
+            st.session_state.waiting_for_selection = waiting_selection
+            st.session_state.waiting_for_approval = waiting_approval
 
             # Avoid duplicate history entries if Streamlit reruns the page.
             st.session_state.history.append(
@@ -682,7 +765,8 @@ if st.button("🚀 Generate My Travel Plan", type="primary", use_container_width
                     "query": query,
                     "result": result,
                     "thread_id": st.session_state.thread_id,
-                    "waiting_for_approval": waiting,
+                    "waiting_for_approval": waiting_approval,
+                    "waiting_for_selection": waiting_selection,
                     "created_at": datetime.now().strftime("%d %b %Y, %H:%M"),
                 }
             )
@@ -748,6 +832,127 @@ if result:
         with st.expander("🗓️ Draft Itinerary", expanded=True):
             st.markdown(str(draft))
 
+    # First-time flight/hotel selection: choices are made before budget and itinerary.
+    if st.session_state.get("waiting_for_selection"):
+        st.markdown("---")
+        st.markdown('<div class="section-label">🧳 Choose your travel options</div>', unsafe_allow_html=True)
+        st.caption("When an option can be scored, the AI recommendation is preselected. Otherwise, the first fetched option is selected by default; you can choose any other option.")
+
+        flight_options = [
+            option for option in (result.get("flight_options") or [])
+            if option.get("selectable", True)
+        ]
+        hotel_options = result.get("hotel_options") or []
+        recommended_flight = result.get("recommended_flight") or {}
+        recommended_outbound = result.get("recommended_outbound_flight") or {}
+        recommended_return = result.get("recommended_return_flight") or {}
+        recommended_hotel = result.get("recommended_hotel") or {}
+
+        selection_payload = {}
+        recommendation_notes = result.get("recommendation_notes") or {}
+        if recommendation_notes.get("flight"):
+            st.caption("Flight recommendation: " + recommendation_notes["flight"])
+        if recommendation_notes.get("hotel"):
+            st.caption("Hotel recommendation: " + recommendation_notes["hotel"])
+
+        round_trip_options = [option for option in flight_options if option.get("direction") == "round_trip"]
+        outbound_options = [option for option in flight_options if option.get("direction") == "outbound"]
+        return_options = [option for option in flight_options if option.get("direction") == "return"]
+
+        if round_trip_options:
+            st.markdown("#### ✈️ Round-trip flights")
+            flight_ids = [option["id"] for option in round_trip_options]
+            recommended_id = recommended_flight.get("id")
+            default_index = flight_ids.index(recommended_id) if recommended_id in flight_ids else 0
+            selected_flight_id = st.radio(
+                "Choose a flight",
+                flight_ids,
+                index=default_index,
+                format_func=lambda option_id: (
+                    "⭐ AI recommendation · " if option_id == recommended_flight.get("id") else ""
+                ) + format_flight_option(next(item for item in round_trip_options if item["id"] == option_id)),
+                key=f"flight_choice_{st.session_state.thread_id}",
+            )
+            selection_payload["flight_id"] = selected_flight_id
+        else:
+            if outbound_options:
+                st.markdown("#### ✈️ Outbound flights")
+                outbound_ids = [option["id"] for option in outbound_options]
+                recommended_id = recommended_outbound.get("id")
+                default_index = outbound_ids.index(recommended_id) if recommended_id in outbound_ids else 0
+                selection_payload["outbound_flight_id"] = st.radio(
+                    "Choose outbound flight",
+                    outbound_ids,
+                    index=default_index,
+                    format_func=lambda option_id: (
+                        "⭐ AI recommendation · " if option_id == recommended_outbound.get("id") else ""
+                    ) + format_flight_option(next(item for item in outbound_options if item["id"] == option_id)),
+                    key=f"outbound_choice_{st.session_state.thread_id}",
+                )
+            if return_options:
+                st.markdown("#### ✈️ Return flights")
+                return_ids = [option["id"] for option in return_options]
+                recommended_id = recommended_return.get("id")
+                default_index = return_ids.index(recommended_id) if recommended_id in return_ids else 0
+                selection_payload["return_flight_id"] = st.radio(
+                    "Choose return flight",
+                    return_ids,
+                    index=default_index,
+                    format_func=lambda option_id: (
+                        "⭐ AI recommendation · " if option_id == recommended_return.get("id") else ""
+                    ) + format_flight_option(next(item for item in return_options if item["id"] == option_id)),
+                    key=f"return_choice_{st.session_state.thread_id}",
+                )
+
+        if hotel_options:
+            st.markdown("#### 🏨 Hotels")
+            hotel_ids = [option["id"] for option in hotel_options]
+            recommended_id = recommended_hotel.get("id")
+            default_index = hotel_ids.index(recommended_id) if recommended_id in hotel_ids else 0
+            selection_payload["hotel_id"] = st.radio(
+                "Choose your hotel",
+                hotel_ids,
+                index=default_index,
+                format_func=lambda option_id: (
+                    "⭐ AI recommendation · " if option_id == recommended_hotel.get("id") else ""
+                ) + format_hotel_option(next(item for item in hotel_options if item["id"] == option_id)),
+                key=f"hotel_choice_{st.session_state.thread_id}",
+            )
+
+        recommendation_budget_note = (result.get("recommendation_notes") or {}).get("budget")
+        if recommendation_budget_note:
+            st.caption("Budget check: " + recommendation_budget_note)
+
+        if result.get("budget_candidate_combinations"):
+            best_combination = result["budget_candidate_combinations"][0]
+            st.info(
+                "The highest-ranked flight + hotel combination is "
+                f"₹{best_combination['flight_hotel_subtotal']:,.0f} "
+                f"({best_combination['budget_status'].replace('_', ' ')}). "
+                "This is only the flight + hotel subtotal, not the complete trip cost."
+            )
+
+        if st.button("Confirm flight and hotel choices", type="primary", use_container_width=True):
+            config = {"configurable": {"thread_id": st.session_state.thread_id}}
+            with st.spinner("Calculating your budget and creating the itinerary..."):
+                next_result = app.invoke(Command(resume=selection_payload), config=config)
+
+            next_interrupt = get_interrupt_payload(next_result)
+            waiting_selection = next_interrupt.get("kind") == "option_selection"
+            waiting_approval = bool("__interrupt__" in next_result and not waiting_selection)
+            st.session_state.latest_result = next_result
+            st.session_state.waiting_for_selection = waiting_selection
+            st.session_state.waiting_for_approval = waiting_approval
+
+            # Keep the current history entry in sync with the checkpoint.
+            for item in reversed(st.session_state.history):
+                if item.get("thread_id") == st.session_state.thread_id:
+                    item["result"] = next_result
+                    item["waiting_for_selection"] = waiting_selection
+                    item["waiting_for_approval"] = waiting_approval
+                    break
+            st.rerun()
+
     # Small metrics row.
     agents_run = len(selected_agents)
     llm_calls = result.get("llm_calls", 0)
@@ -810,6 +1015,7 @@ if st.session_state.get("waiting_for_approval"):
 
         st.session_state.latest_result = final_result
         st.session_state.waiting_for_approval = False
+        st.session_state.waiting_for_selection = False
 
         # Update the current history item with the final response.
         if st.session_state.history:
@@ -817,6 +1023,7 @@ if st.session_state.get("waiting_for_approval"):
                 if item.get("thread_id") == st.session_state.thread_id:
                     item["result"] = final_result
                     item["waiting_for_approval"] = False
+                    item["waiting_for_selection"] = False
                     break
 
         st.rerun()

@@ -16,11 +16,23 @@ Hotel results:
 Weather results:
 {weather_results}
 
+Budget flexibility:
+The default tolerance is {budget_flexibility}% above the stated budget.
+Treat this as a planning ceiling, not permission to spend more. Clearly
+separate costs within the stated budget from costs that use the flexibility.
+The flight + hotel comparison is valid only when both prices are present
+and reported in the same currency. If currency is missing or different,
+do not add the two amounts or invent a conversion. State that the subtotal
+cannot be verified from the available data.
+
+Available flight + hotel combinations (when computable):
+{budget_candidate_combinations}
+
 Return a concise budget assessment with:
-1. estimated cost categories
-2. risk areas
-3. money-saving suggestions
-4. whether the plan seems feasible
+1. selected flight and hotel subtotal (do not describe this subtotal as the full trip cost)
+2. additional estimated cost categories and unknowns
+3. risk areas and money-saving suggestions
+4. whether the plan fits the stated budget or uses the flexibility
 """
 
 flight="""
@@ -238,10 +250,13 @@ User request:
 Trip constraints:
 {trip_constraints}
 
-Flight results:
+Selected flight option(s):
+{selected_flights}
+
+Flight search context:
 {flight_results}
 
-Hotel results:
+Selected hotel:
 {selected_hotels}
 
 Weather results:
@@ -250,7 +265,10 @@ Weather results:
 Budget results:
 {budget_results}
 
-Make the output structured, practical, and ready for human review.
+The selected flight option(s) and selected hotel are the user's explicit choices.
+Do not replace them with a cheaper or higher-scoring alternative. Do not choose
+from the unselected candidate pool. Make the output structured, practical, and
+ready for human review.
 """
 
 final_response_approved="""
