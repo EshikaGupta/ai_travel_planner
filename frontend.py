@@ -837,6 +837,11 @@ if result:
         recommended_hotel = result.get("recommended_hotel") or {}
 
         selection_payload = {}
+        recommendation_notes = result.get("recommendation_notes") or {}
+        if recommendation_notes.get("flight"):
+            st.caption("Flight recommendation: " + recommendation_notes["flight"])
+        if recommendation_notes.get("hotel"):
+            st.caption("Hotel recommendation: " + recommendation_notes["hotel"])
 
         round_trip_options = [option for option in flight_options if option.get("direction") == "round_trip"]
         outbound_options = [option for option in flight_options if option.get("direction") == "outbound"]
