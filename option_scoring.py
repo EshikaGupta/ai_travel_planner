@@ -69,6 +69,22 @@ def _first(data: dict, paths: tuple[str, ...], default=None):
     return default
 
 
+def parse_duration_minutes(value: Any) -> float | None:
+    """Parse provider durations such as 145 or '2 hr 25 min'."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        text = value.lower().strip()
+        hours = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(?:h|hr|hrs|hour|hours)", text)
+        minutes = re.search(r"(\\d+(?:\\.\\d+)?)\\s*(?:m|min|mins|minute|minutes)", text)
+        if hours or minutes:
+            return float(hours.group(1)) * 60 if hours else 0.0 + (
+                float(minutes.group(1)) if minutes else 0.0
+            )
+        return to_number(text)
+    return None
+
+
 def to_number(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
@@ -197,7 +213,7 @@ def normalize_flight_options(
                 "airline": ", ".join(airline_values) or (str(airline) if airline else None),
                 "departure": departure,
                 "arrival": arrival,
-                "duration": to_number(duration) if duration is not None else None,
+                "duration": parse_duration_minutes(duration) if duration is not None else None,
                 "stops": to_number(stops),
                 "price": price,
                 "currency": _first(record, ("currency", "price.currency"), default="INR"),
@@ -208,7 +224,8 @@ def normalize_flight_options(
                 ],
                 "origin": _first(record, ("origin", "departure_airport.id"), default=_first(first_leg, ("departure_airport.id",))),
                 "destination": _first(record, ("destination", "arrival_airport.id"), default=_first(last_leg, ("arrival_airport.id",))),
-                "booking_link": _first(record, ("booking_link", "link", "url", "booking_token", "departure_token")),
+                "booking_link": _first(record, ("booking_link", "link", "url")),
+                "booking_token": _first(record, ("booking_token", "departure_token")),
                 "raw": record,
             }
             # Only candidates with at least some identity/price fields are selectable.
