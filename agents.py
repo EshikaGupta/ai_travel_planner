@@ -1346,9 +1346,9 @@ def option_recommendation_node(state: TravelState):
         item for item in flight_options
         if item.get("direction") == "return" and item.get("selectable", True)
     ]
-    selectable_hotels = [
-        item for item in hotel_options
-        if item.get("total_price") is not None or item.get("rating") is not None
+    priced_hotels = [item for item in hotel_options if item.get("total_price") is not None]
+    selectable_hotels = priced_hotels or [
+        item for item in hotel_options if item.get("rating") is not None
     ]
 
     recommended_flight = round_trip[0] if round_trip else None
@@ -1387,6 +1387,20 @@ def option_recommendation_node(state: TravelState):
         "recommended_return_flight": recommended_return,
         "recommended_hotel": recommended_hotel,
         "budget_candidate_combinations": combinations,
+        "recommendation_notes": {
+            "flight": (
+                "Ranked using only returned price, duration and stop information. "
+                "No preferred airline or departure time was assumed."
+                if recommended_flight or recommended_outbound or recommended_return
+                else "No structured flight candidate was available to score."
+            ),
+            "hotel": (
+                "Ranked using returned total price, guest rating and review count. "
+                "Unpriced hotels remain visible but are not preferred over priced options."
+                if recommended_hotel
+                else "No sufficiently detailed hotel candidate was available to score."
+            ),
+        },
         "options_selection_required": requires_selection,
     }
 
