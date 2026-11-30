@@ -77,23 +77,35 @@ def format_flight_option(option):
     duration_text = f"{duration:g} min" if isinstance(duration, (int, float)) else "Duration unavailable"
     stops = option.get("stops")
     stops_text = "Stops unavailable" if stops is None else ("Non-stop" if stops == 0 else f"{int(stops)} stop(s)")
+    route = (
+        f"{option.get('origin')} → {option.get('destination')} | "
+        if option.get("origin") and option.get("destination") else ""
+    )
     score = option.get("score")
     score_text = f" · AI score {score}/100" if score is not None else ""
     direction = option.get("direction")
     direction_text = f" · {direction.replace('_', ' ').title()}" if direction in ("outbound", "return") else ""
-    return f"{airline} | {departure} → {arrival} | {duration_text} | {stops_text} | {price_text}{score_text}{direction_text}"
+    return f"{airline} | {route}{departure} → {arrival} | {duration_text} | {stops_text} | {price_text}{score_text}{direction_text}"
 
 
 def format_hotel_option(option):
     name = option.get("name") or "Hotel name unavailable"
     rating = option.get("rating")
     rating_text = f"{rating}/5" if rating is not None else "Rating unavailable"
+    reviews = option.get("reviews")
+    reviews_text = f"{int(reviews):,} reviews" if reviews is not None else "Review count unavailable"
+    hotel_class = option.get("hotel_class")
+    class_text = f"{hotel_class}-star" if hotel_class is not None else "Category not provided"
     price = option.get("total_price")
     price_text = f"₹{price:,.0f} total" if price is not None else "Price unavailable"
     location = option.get("location") or "Location not provided"
+    amenities = ", ".join(option.get("amenities") or []) or "Amenities not provided"
     score = option.get("score")
     score_text = f" · AI score {score}/100" if score is not None else ""
-    return f"{name} | {rating_text} | {location} | {price_text}{score_text}"
+    return (
+        f"{name} | {rating_text} ({reviews_text}) | {class_text} | "
+        f"{location} | {price_text} | {amenities}{score_text}"
+    )
 
 
 init_state()
