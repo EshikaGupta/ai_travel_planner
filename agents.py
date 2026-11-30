@@ -27,6 +27,7 @@ from option_scoring import (
     rank_hotel_options,
     budget_candidate_combinations,
     format_flight_options,
+    pair_one_way_flights,
 )
 
 def _format_weather_response(current_data, forecast_data):
@@ -1385,22 +1386,40 @@ def option_recommendation_node(state: TravelState):
     recommended_hotel = recommendable_hotels[0] if recommendable_hotels else None
 
     budget = (state.get("trip_constraints") or {}).get("budget")
+    budget_flights = round_trip
+    one_way_pairs = []
+    if not round_trip and outbound and returning:
+        one_way_pairs = pair_one_way_flights(outbound, returning)
+        budget_flights = one_way_pairs
+
     combinations = budget_candidate_combinations(
-        round_trip,
+        budget_flights,
         priced_hotels,
         budget,
         flexibility=state.get("budget_flexibility", 0.15),
     )
 
     # If a same-currency flight + hotel combination fits the flexible budget,
-    # recommend the strongest combination rather than two individually strong
-    # options whose combined subtotal may be less sensible.
+    # recommend that combination rather than two individually strong options.
     if combinations:
         best = combinations[0]
-        flight_by_id = {item.get("id"): item for item in round_trip}
         hotel_by_id = {item.get("id"): item for item in selectable_hotels}
-        recommended_flight = flight_by_id.get(best.get("flight_id"), recommended_flight)
         recommended_hotel = hotel_by_id.get(best.get("hotel_id"), recommended_hotel)
+
+        if best.get("outbound_flight_id") and best.get("return_flight_id"):
+            outbound_by_id = {item.get("id"): item for item in outbound}
+            return_by_id = {item.get("id"): item for item in returning}
+            recommended_outbound = outbound_by_id.get(
+                best.get("outbound_flight_id"), recommended_outbound
+            )
+            recommended_return = return_by_id.get(
+                best.get("return_flight_id"), recommended_return
+            )
+        else:
+            flight_by_id = {item.get("id"): item for item in round_trip}
+            recommended_flight = flight_by_id.get(
+                best.get("flight_id"), recommended_flight
+            )
 
     requires_selection = bool(
         "itinerary_agent" in (state.get("selected_agents") or [])
