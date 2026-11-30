@@ -7,6 +7,7 @@ from option_scoring import (
     parse_budget,
     parse_currency_code,
     parse_duration_minutes,
+    pair_one_way_flights,
     rank_flight_options,
     rank_hotel_options,
 )
@@ -87,6 +88,28 @@ class OptionScoringTests(unittest.TestCase):
         self.assertIsNone(options[1]["total_price"])
         ranked = rank_hotel_options(options)
         self.assertTrue(all("score" in item for item in ranked))
+
+    def test_one_way_flights_are_paired_only_for_reverse_routes(self):
+        outbound = [{
+            "id": "out-1", "origin": "DEL", "destination": "GOI",
+            "price": 5000, "currency": "INR", "score": 90,
+        }]
+        returning = [
+            {
+                "id": "return-1", "origin": "GOI", "destination": "DEL",
+                "price": 6000, "currency": "INR", "score": 80,
+            },
+            {
+                "id": "return-2", "origin": "BOM", "destination": "DEL",
+                "price": 4000, "currency": "INR", "score": 95,
+            },
+        ]
+
+        paired = pair_one_way_flights(outbound, returning)
+        self.assertEqual(len(paired), 1)
+        self.assertEqual(paired[0]["price"], 11000)
+        self.assertEqual(paired[0]["outbound_flight_id"], "out-1")
+        self.assertEqual(paired[0]["return_flight_id"], "return-1")
 
     def test_budget_combinations_respect_flexibility_and_currency(self):
         flights = [
