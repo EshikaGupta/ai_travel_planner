@@ -36,6 +36,7 @@ class TravelState(TypedDict, total=False):
     # A 15% default headroom is bounded to the agreed 10-20% range.
     budget_flexibility: float
     budget_candidate_combinations: list[dict[str, Any]]
+    recommendation_notes: dict[str, str]
     budget_results: str
     budget_breakdown: dict[str, Any]
     itinerary: str
