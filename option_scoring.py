@@ -377,17 +377,26 @@ def compact_hotel_options(properties: list[dict], limit: int = 8) -> list[dict]:
         total_rate = hotel.get("totalRate") or {}
         nightly_rate = hotel.get("ratePerNight") or {}
         amenities = hotel.get("amenities") or []
+        if not isinstance(amenities, list):
+            amenities = [amenities]
+        amenity_names = [
+            str(item.get("name") or item.get("title") or item)
+            if isinstance(item, dict) else str(item)
+            for item in amenities
+        ]
+        hotel_name = str(hotel.get("name") or "Unknown hotel")
+        description = str(hotel.get("description") or "")
         hotels.append({
             "id": f"hotel-{index}",
-            "name": hotel.get("name", "Unknown hotel"),
-            "description": (hotel.get("description") or "")[:240],
+            "name": hotel_name,
+            "description": description[:240],
             "rating": to_number(hotel.get("overallRating")),
             "reviews": to_number(hotel.get("reviews")),
             "hotel_class": hotel.get("hotelClass"),
             "total_price": to_number(total_rate.get("extractedLowest")),
             "nightly_price": to_number(nightly_rate.get("extractedLowest")),
             "currency": total_rate.get("currencyCode") or nightly_rate.get("currencyCode") or "INR",
-            "amenities": amenities[:8] if isinstance(amenities, list) else [],
+            "amenities": amenity_names[:8],
             "location": hotel.get("neighborhood") or hotel.get("address") or hotel.get("location"),
             "distance_to_center": to_number(hotel.get("distanceToCenter") or hotel.get("distance_to_center")),
             "link": hotel.get("link"),
@@ -397,7 +406,7 @@ def compact_hotel_options(properties: list[dict], limit: int = 8) -> list[dict]:
     # De-duplicate by normalized name and preserve provider order otherwise.
     unique = {}
     for hotel in hotels:
-        key = re.sub(r"\s+", " ", hotel["name"].strip().lower())
+        key = re.sub(r"\s+", " ", str(hotel["name"]).strip().lower())
         unique.setdefault(key, hotel)
     return list(unique.values())[:limit]
 
