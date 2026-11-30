@@ -824,7 +824,7 @@ if result:
     if st.session_state.get("waiting_for_selection"):
         st.markdown("---")
         st.markdown('<div class="section-label">🧳 Choose your travel options</div>', unsafe_allow_html=True)
-        st.caption("The AI recommendation is preselected for convenience. You can choose any other fetched option.")
+        st.caption("When an option can be scored, the AI recommendation is preselected. Otherwise, the first fetched option is selected by default; you can choose any other option.")
 
         flight_options = [
             option for option in (result.get("flight_options") or [])
