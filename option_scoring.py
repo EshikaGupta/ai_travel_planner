@@ -112,7 +112,7 @@ def parse_budget(value: Any) -> float | None:
         return to_number(text)
     amount = float(match.group(1))
     unit = (match.group(2) or "").strip()
-    if unit in {"lakh", "lac", "lakhs"}:
+    if unit in {"lakh", "lakhs", "lac", "lacs"}:
         amount *= 100_000
     elif unit == "k":
         amount *= 1_000
@@ -204,7 +204,10 @@ def normalize_flight_options(
             stops = _first(record, ("stops", "number_of_stops"))
             if stops is None:
                 layovers = record.get("layovers")
-                stops = len(layovers) if isinstance(layovers, list) else max(0, len(legs) - 1)
+                if isinstance(layovers, list):
+                    stops = len(layovers)
+                elif legs:
+                    stops = max(0, len(legs) - 1)
 
             price = to_number(_first(record, ("price", "total_price", "fare", "amount")))
             option = {
@@ -217,7 +220,7 @@ def normalize_flight_options(
                 "duration": parse_duration_minutes(duration) if duration is not None else None,
                 "stops": to_number(stops),
                 "price": price,
-                "currency": _first(record, ("currency", "price.currency"), default="INR"),
+                "currency": _first(record, ("currency", "price.currency"), default=None),
                 "flight_numbers": [
                     str(_first(leg, ("flight_number", "flightNumber")))
                     for leg in legs
@@ -273,20 +276,28 @@ def rank_flight_options(options: list[dict]) -> list[dict]:
     No time-of-day or airline preference is assumed. If provider fields are
     missing, weights are re-normalized over the fields that do exist.
     """
-    prices = [to_number(option.get("price")) for option in options]
-    durations = [to_number(option.get("duration")) for option in options]
-    stops = [to_number(option.get("stops")) for option in options]
     weights = {"price": 0.45, "duration": 0.30, "stops": 0.25}
+    # Compare round-trip options with each other and outbound/return pools
+    # independently. Prices from opposite directions should not compete.
+    groups: dict[str, list[dict]] = {}
+    for option in options:
+        groups.setdefault(str(option.get("direction", "round_trip")), []).append(option)
 
-    for index, option in enumerate(options):
-        breakdown = {
-            "price": _relative_lower(prices[index], prices),
-            "duration": _relative_lower(durations[index], durations),
-            "stops": _relative_lower(stops[index], stops),
-        }
-        option["score_breakdown"] = breakdown
-        option["score"] = _weighted_score(breakdown, weights)
-    return sorted(options, key=lambda option: option.get("score", 0), reverse=True)
+    ranked = []
+    for group in groups.values():
+        prices = [to_number(option.get("price")) for option in group]
+        durations = [to_number(option.get("duration")) for option in group]
+        stops = [to_number(option.get("stops")) for option in group]
+        for index, option in enumerate(group):
+            breakdown = {
+                "price": _relative_lower(prices[index], prices),
+                "duration": _relative_lower(durations[index], durations),
+                "stops": _relative_lower(stops[index], stops),
+            }
+            option["score_breakdown"] = breakdown
+            option["score"] = _weighted_score(breakdown, weights)
+            ranked.append(option)
+    return sorted(ranked, key=lambda option: option.get("score", 0), reverse=True)
 
 
 def compact_hotel_options(properties: list[dict], limit: int = 8) -> list[dict]:
@@ -371,6 +382,11 @@ def budget_candidate_combinations(
         for hotel in hotel_options:
             hotel_price = to_number(hotel.get("total_price"))
             if hotel_price is None:
+                continue
+            flight_currency = str(flight.get("currency") or "").upper()
+            hotel_currency = str(hotel.get("currency") or "").upper()
+            # Never add values when the provider hasn't confirmed a shared currency.
+            if not flight_currency or flight_currency != hotel_currency:
                 continue
             subtotal = flight_price + hotel_price
             if subtotal > cap:
