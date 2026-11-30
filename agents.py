@@ -1364,6 +1364,16 @@ def option_recommendation_node(state: TravelState):
         flexibility=state.get("budget_flexibility", 0.15),
     )
 
+    # If a same-currency flight + hotel combination fits the flexible budget,
+    # recommend the strongest combination rather than two individually strong
+    # options whose combined subtotal may be less sensible.
+    if combinations:
+        best = combinations[0]
+        flight_by_id = {item.get("id"): item for item in round_trip}
+        hotel_by_id = {item.get("id"): item for item in selectable_hotels}
+        recommended_flight = flight_by_id.get(best.get("flight_id"), recommended_flight)
+        recommended_hotel = hotel_by_id.get(best.get("hotel_id"), recommended_hotel)
+
     requires_selection = bool(
         "itinerary_agent" in (state.get("selected_agents") or [])
         and (round_trip or outbound or returning or selectable_hotels)
