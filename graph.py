@@ -11,6 +11,8 @@ from agents import (
     hotel_agent,
     human_approval_agent,
     itinerary_agent,
+    option_recommendation_node,
+    human_option_selection_agent,
     supervisor_agent,
     weather_agent,
     _run_async,
@@ -85,12 +87,29 @@ def parallel_specialist_agents(state: TravelState):
 def route_after_parallel(state: TravelState) -> str:
     selected = _selected_agents(state)
 
+    # Complete trip plans pause for user choices before budget and itinerary.
+    if "itinerary_agent" in selected:
+        return "option_recommendations"
     if "budget_agent" in selected:
         return "budget_agent"
+    return END
 
-    if "itinerary_agent" in selected:
+
+def route_after_recommendations(state: TravelState) -> str:
+    if state.get("options_selection_required"):
+        return "option_selection"
+    if "budget_agent" in _selected_agents(state):
+        return "budget_agent"
+    if "itinerary_agent" in _selected_agents(state):
         return "itinerary_agent"
+    return END
 
+
+def route_after_selection(state: TravelState) -> str:
+    if "budget_agent" in _selected_agents(state):
+        return "budget_agent"
+    if "itinerary_agent" in _selected_agents(state):
+        return "itinerary_agent"
     return END
 
 
@@ -139,6 +158,8 @@ def build_graph():
 
     graph.add_node("supervisor", supervisor_agent)
     graph.add_node("parallel_specialists", parallel_specialist_agents)
+    graph.add_node("option_recommendations", option_recommendation_node)
+    graph.add_node("option_selection", human_option_selection_agent)
     graph.add_node("budget_agent", budget_agent_with_stream)
     graph.add_node("itinerary_agent", itinerary_agent_with_stream)
     graph.add_node("human_approval", human_approval_agent)
@@ -150,6 +171,27 @@ def build_graph():
     graph.add_conditional_edges(
         "parallel_specialists",
         route_after_parallel,
+        {
+            "option_recommendations": "option_recommendations",
+            "budget_agent": "budget_agent",
+            END: END,
+        },
+    )
+
+    graph.add_conditional_edges(
+        "option_recommendations",
+        route_after_recommendations,
+        {
+            "option_selection": "option_selection",
+            "budget_agent": "budget_agent",
+            "itinerary_agent": "itinerary_agent",
+            END: END,
+        },
+    )
+
+    graph.add_conditional_edges(
+        "option_selection",
+        route_after_selection,
         {
             "budget_agent": "budget_agent",
             "itinerary_agent": "itinerary_agent",
