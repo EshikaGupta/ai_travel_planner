@@ -68,7 +68,11 @@ def format_flight_option(option):
     departure = option.get("departure") or "Departure time unavailable"
     arrival = option.get("arrival") or "Arrival time unavailable"
     price = option.get("price")
-    price_text = f"{option.get('currency', 'INR')} {price:,.0f}" if price is not None else "Price unavailable"
+    currency = option.get("currency")
+    price_text = (
+        f"{currency} {price:,.0f}" if currency
+        else f"{price:,.0f} (currency not returned)"
+    ) if price is not None else "Price unavailable"
     duration = option.get("duration")
     duration_text = f"{duration:g} min" if isinstance(duration, (int, float)) else "Duration unavailable"
     stops = option.get("stops")
@@ -847,7 +851,9 @@ if result:
                 "Choose a flight",
                 flight_ids,
                 index=default_index,
-                format_func=lambda option_id: format_flight_option(next(item for item in round_trip_options if item["id"] == option_id)),
+                format_func=lambda option_id: (
+                    "⭐ AI recommendation · " if option_id == recommended_flight.get("id") else ""
+                ) + format_flight_option(next(item for item in round_trip_options if item["id"] == option_id)),
                 key=f"flight_choice_{st.session_state.thread_id}",
             )
             selection_payload["flight_id"] = selected_flight_id
@@ -861,7 +867,9 @@ if result:
                     "Choose outbound flight",
                     outbound_ids,
                     index=default_index,
-                    format_func=lambda option_id: format_flight_option(next(item for item in outbound_options if item["id"] == option_id)),
+                    format_func=lambda option_id: (
+                        "⭐ AI recommendation · " if option_id == recommended_outbound.get("id") else ""
+                    ) + format_flight_option(next(item for item in outbound_options if item["id"] == option_id)),
                     key=f"outbound_choice_{st.session_state.thread_id}",
                 )
             if return_options:
@@ -873,7 +881,9 @@ if result:
                     "Choose return flight",
                     return_ids,
                     index=default_index,
-                    format_func=lambda option_id: format_flight_option(next(item for item in return_options if item["id"] == option_id)),
+                    format_func=lambda option_id: (
+                        "⭐ AI recommendation · " if option_id == recommended_return.get("id") else ""
+                    ) + format_flight_option(next(item for item in return_options if item["id"] == option_id)),
                     key=f"return_choice_{st.session_state.thread_id}",
                 )
 
@@ -886,7 +896,9 @@ if result:
                 "Choose your hotel",
                 hotel_ids,
                 index=default_index,
-                format_func=lambda option_id: format_hotel_option(next(item for item in hotel_options if item["id"] == option_id)),
+                format_func=lambda option_id: (
+                    "⭐ AI recommendation · " if option_id == recommended_hotel.get("id") else ""
+                ) + format_hotel_option(next(item for item in hotel_options if item["id"] == option_id)),
                 key=f"hotel_choice_{st.session_state.thread_id}",
             )
 
@@ -910,6 +922,14 @@ if result:
             st.session_state.latest_result = next_result
             st.session_state.waiting_for_selection = waiting_selection
             st.session_state.waiting_for_approval = waiting_approval
+
+            # Keep the current history entry in sync with the checkpoint.
+            for item in reversed(st.session_state.history):
+                if item.get("thread_id") == st.session_state.thread_id:
+                    item["result"] = next_result
+                    item["waiting_for_selection"] = waiting_selection
+                    item["waiting_for_approval"] = waiting_approval
+                    break
             st.rerun()
 
     # Small metrics row.
