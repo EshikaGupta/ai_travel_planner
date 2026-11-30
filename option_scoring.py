@@ -459,6 +459,55 @@ def rank_hotel_options(options: list[dict]) -> list[dict]:
     return sorted(options, key=lambda option: option.get("score", 0), reverse=True)
 
 
+def pair_one_way_flights(
+    outbound_options: list[dict],
+    return_options: list[dict],
+) -> list[dict]:
+    """Build round-trip-like candidates only for exact reverse airport routes."""
+    paired = []
+    for outbound in outbound_options:
+        for returning in return_options:
+            outbound_origin = outbound.get("origin")
+            outbound_destination = outbound.get("destination")
+            return_origin = returning.get("origin")
+            return_destination = returning.get("destination")
+            if not all((outbound_origin, outbound_destination, return_origin, return_destination)):
+                continue
+            if (
+                str(outbound_origin).upper() != str(return_destination).upper()
+                or str(outbound_destination).upper() != str(return_origin).upper()
+            ):
+                continue
+
+            outbound_price = to_number(outbound.get("price"))
+            return_price = to_number(returning.get("price"))
+            outbound_currency = str(outbound.get("currency") or "").upper()
+            return_currency = str(returning.get("currency") or "").upper()
+            if (
+                outbound_price is None
+                or return_price is None
+                or not outbound_currency
+                or outbound_currency != return_currency
+            ):
+                continue
+
+            paired.append({
+                "id": f"one-way-pair:{outbound.get('id')}:{returning.get('id')}",
+                "direction": "combined_one_way",
+                "outbound_flight_id": outbound.get("id"),
+                "return_flight_id": returning.get("id"),
+                "price": outbound_price + return_price,
+                "currency": outbound_currency,
+                "score": (
+                    (to_number(outbound.get("score")) or 0.0)
+                    + (to_number(returning.get("score")) or 0.0)
+                ) / 2.0,
+                "outbound_option": outbound,
+                "return_option": returning,
+            })
+    return paired
+
+
 def budget_candidate_combinations(
     flight_options: list[dict],
     hotel_options: list[dict],
@@ -502,6 +551,8 @@ def budget_candidate_combinations(
             excess_penalty = max(0.0, subtotal - amount) / amount * 100.0
             combinations.append({
                 "flight_id": flight.get("id"),
+                "outbound_flight_id": flight.get("outbound_flight_id"),
+                "return_flight_id": flight.get("return_flight_id"),
                 "hotel_id": hotel.get("id"),
                 "flight_price": flight_price,
                 "hotel_price": hotel_price,
