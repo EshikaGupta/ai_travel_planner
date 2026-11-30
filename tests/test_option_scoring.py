@@ -5,6 +5,7 @@ from option_scoring import (
     compact_hotel_options,
     normalize_flight_options,
     parse_budget,
+    parse_currency_code,
     parse_duration_minutes,
     rank_flight_options,
     rank_hotel_options,
@@ -16,6 +17,9 @@ class OptionScoringTests(unittest.TestCase):
         self.assertEqual(parse_budget("INR 50,000"), 50000)
         self.assertEqual(parse_budget("₹1.2 lakh"), 120000)
         self.assertEqual(parse_budget("80k"), 80000)
+        self.assertEqual(parse_currency_code("₹50,000"), "INR")
+        self.assertEqual(parse_currency_code("USD 2,000"), "USD")
+        self.assertIsNone(parse_currency_code("50,000"))
 
     def test_parse_duration_in_minutes(self):
         self.assertEqual(parse_duration_minutes("2 hr 25 min"), 145)
