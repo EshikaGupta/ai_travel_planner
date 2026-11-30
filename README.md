@@ -18,7 +18,7 @@ The project also includes **LangSmith tracing** for inspecting graph execution, 
 - **Budget analysis:** Uses the selected flight/hotel choices, trip constraints, weather, and comparable candidate combinations to assess costs, risk areas, and potential savings.
 - **Itinerary generation:** Creates a structured trip plan using the user's request, constraints, and available specialist outputs.
 - **Human-in-the-loop review:** Uses a LangGraph interrupt to pause for approval or feedback on the draft itinerary. A final-response agent produces the user-facing response after the review decision.
-- **Conversation checkpointing:** Supports PostgreSQL-backed LangGraph checkpoint persistence when `DATABASE_URL` is configured. Without it, the graph runs without PostgreSQL checkpoint persistence.
+- **Conversation checkpointing:** Uses PostgreSQL-backed LangGraph checkpoint persistence when `DATABASE_URL` is configured. Without it, local development uses an in-memory checkpointer so selection/approval interrupts can resume; in-memory checkpoints are lost when the process restarts.
 - **Multiple LLM providers:** Supports Google Gemini and Groq. The Streamlit interface allows the user to select the provider.
 - **LangSmith observability:** Uses `@traceable` spans and LangGraph/LangChain tracing to inspect supervisor, specialist-agent, structured LLM, and MCP tool execution.
 - **Streamlit interface:** Includes example trip prompts, recent-trip session history, agent outputs, human approval controls, final response display, and response download.
