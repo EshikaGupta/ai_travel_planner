@@ -102,6 +102,30 @@ def to_number(value: Any) -> float | None:
     return None
 
 
+def parse_currency_code(value: Any) -> str | None:
+    """Return an explicit ISO currency code; do not guess from an amount."""
+    text = str(value or "").upper()
+    aliases = [
+        (("INR", "₹", "RS.", "RS "), "INR"),
+        (("USD", "US$", "$"), "USD"),
+        (("EUR", "€"), "EUR"),
+        (("GBP", "£"), "GBP"),
+        (("AED",), "AED"),
+        (("CAD",), "CAD"),
+        (("AUD",), "AUD"),
+        (("SGD",), "SGD"),
+        (("JPY", "¥"), "JPY"),
+        (("THB", "฿"), "THB"),
+        (("MYR",), "MYR"),
+        (("IDR",), "IDR"),
+        (("LKR",), "LKR"),
+    ]
+    for tokens, code in aliases:
+        if any(token in text for token in tokens):
+            return code
+    return None
+
+
 def parse_budget(value: Any) -> float | None:
     """Parse common budget forms such as 'INR 80,000', '₹1.2 lakh'."""
     if value is None:
@@ -446,7 +470,8 @@ def budget_candidate_combinations(
     This is a subtotal check, not a claim that the full trip cost is known.
     """
     amount = parse_budget(budget)
-    if amount is None or amount <= 0:
+    budget_currency = parse_currency_code(budget)
+    if amount is None or amount <= 0 or budget_currency is None:
         return []
     flexibility = max(0.10, min(0.20, float(flexibility)))
     cap = amount * (1.0 + flexibility)
@@ -463,7 +488,11 @@ def budget_candidate_combinations(
             flight_currency = str(flight.get("currency") or "").upper()
             hotel_currency = str(hotel.get("currency") or "").upper()
             # Never add values when the provider hasn't confirmed a shared currency.
-            if not flight_currency or flight_currency != hotel_currency:
+            if (
+                not flight_currency
+                or flight_currency != hotel_currency
+                or flight_currency != budget_currency
+            ):
                 continue
             subtotal = flight_price + hotel_price
             if subtotal > cap:
