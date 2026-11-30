@@ -971,7 +971,7 @@ if result:
         )
     with metrics[2]:
         st.markdown(
-            f'<div class="metric-card"><div class="metric-number">{"⏳" if st.session_state.waiting_for_approval else "✓"}</div>'
+            f'<div class="metric-card"><div class="metric-number">{"⏳" if (st.session_state.waiting_for_approval or st.session_state.waiting_for_selection) else "✓"}</div>'
             '<div class="metric-label">Status</div></div>',
             unsafe_allow_html=True,
         )
