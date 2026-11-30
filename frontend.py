@@ -907,6 +907,10 @@ if result:
                 key=f"hotel_choice_{st.session_state.thread_id}",
             )
 
+        recommendation_budget_note = (result.get("recommendation_notes") or {}).get("budget")
+        if recommendation_budget_note:
+            st.caption("Budget check: " + recommendation_budget_note)
+
         if result.get("budget_candidate_combinations"):
             best_combination = result["budget_candidate_combinations"][0]
             st.info(
