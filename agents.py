@@ -26,6 +26,7 @@ from option_scoring import (
     rank_flight_options,
     rank_hotel_options,
     budget_candidate_combinations,
+    format_flight_options,
 )
 
 def _format_weather_response(current_data, forecast_data):
@@ -1073,35 +1074,54 @@ async def flight_agent(state: TravelState):
     print("===========================================\n")
 
     # ------------------------------------------------------------
-    # LLM formatting
-    # ------------------------------------------------------------
-    flight_prompt=get_prompt(flight, query=query, constraints=constraints, origin_input=origin_input, origin_airports=[airport.iata for airport in origin_airports], destination_input=destination_input, destination_airports=[airport.iata for airport in destination_airports], departure_date=departure_date, return_date=return_date, search_mode=search_mode, combined_flight_data=combined_flight_data[:16000])
-
-    try:
-        result = await _llm_text_async(
-            "You are a flight search and comparison specialist. "
-            "Use only verified MCP flight data and never fabricate flight details. "
-            "Prefer round-trip results; one-way data is fallback only.",
-            flight_prompt,
-        )
-
-    except Exception as exc:
-        print(
-            f"Flight result formatting failed: "
-            f"{type(exc).__name__}: {exc}"
-        )
-
-        result = combined_flight_data
-
-    print("\n========== FLIGHT AGENT OUTPUT ==========")
-    print(result)
-    print("=========================================\n")
-
+    # Prefer deterministic formatting whenever structured candidate records
+    # could be recovered. The LLM formatter is retained only as a fallback for
+    # provider payloads that the normalizer cannot interpret.
     raw_payloads = raw_round_trip_payloads or raw_fallback_payloads
     flight_options = normalize_flight_options(raw_payloads, search_mode)
     flight_options = rank_flight_options(flight_options)
     for option_index, option in enumerate(flight_options, start=1):
         option["id"] = f"flight-{option_index}"
+
+    flight_format_llm_calls = 0
+    if flight_options:
+        result = format_flight_options(
+            flight_options,
+            departure_date=departure_date,
+            return_date=return_date,
+        )
+    else:
+        flight_prompt = get_prompt(
+            flight,
+            query=query,
+            constraints=constraints,
+            origin_input=origin_input,
+            origin_airports=[airport.iata for airport in origin_airports],
+            destination_input=destination_input,
+            destination_airports=[airport.iata for airport in destination_airports],
+            departure_date=departure_date,
+            return_date=return_date,
+            search_mode=search_mode,
+            combined_flight_data=combined_flight_data[:16000],
+        )
+        flight_format_llm_calls = 1
+        try:
+            result = await _llm_text_async(
+                "You are a flight search and comparison specialist. "
+                "Use only verified MCP flight data and never fabricate flight details. "
+                "Prefer round-trip results; one-way data is fallback only.",
+                flight_prompt,
+            )
+        except Exception as exc:
+            print(
+                f"Flight result formatting failed: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            result = combined_flight_data
+
+    print("\n========== FLIGHT AGENT OUTPUT ==========")
+    print(result)
+    print("=========================================\n")
 
     return {
         "flight_results": result,
@@ -1109,7 +1129,7 @@ async def flight_agent(state: TravelState):
         "messages": [
             AIMessage(content="Flight agent completed.")
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "llm_calls": state.get("llm_calls", 0) + flight_format_llm_calls,
     }
 
 
