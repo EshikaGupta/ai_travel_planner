@@ -1480,7 +1480,11 @@ def human_option_selection_agent(state: TravelState):
 
     selected_hotel = None
     if hotel_options:
-        hotel_id = selection.get("hotel_id") or (state.get("recommended_hotel") or {}).get("id")
+        hotel_id = (
+            selection.get("hotel_id")
+            or (state.get("recommended_hotel") or {}).get("id")
+            or hotel_options[0].get("id")
+        )
         selected_hotel = hotel_by_id.get(hotel_id)
         if selected_hotel is None:
             raise ValueError("Selected hotel is not part of the fetched hotel options.")
