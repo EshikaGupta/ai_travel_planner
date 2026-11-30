@@ -107,14 +107,14 @@ def parse_currency_code(value: Any) -> str | None:
     text = str(value or "").upper()
     aliases = [
         (("INR", "₹", "RS.", "RS "), "INR"),
-        (("USD", "US$", "$"), "USD"),
+        (("USD", "US$"), "USD"),
         (("EUR", "€"), "EUR"),
         (("GBP", "£"), "GBP"),
         (("AED",), "AED"),
         (("CAD",), "CAD"),
         (("AUD",), "AUD"),
         (("SGD",), "SGD"),
-        (("JPY", "¥"), "JPY"),
+        (("JPY",), "JPY"),
         (("THB", "฿"), "THB"),
         (("MYR",), "MYR"),
         (("IDR",), "IDR"),
