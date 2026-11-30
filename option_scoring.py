@@ -107,7 +107,7 @@ def parse_budget(value: Any) -> float | None:
     if value is None:
         return None
     text = str(value).lower().replace(",", "").strip()
-    match = re.search(r"(\d+(?:\.\d+)?)\s*(lakh|lac| lakhs|k)?", text)
+    match = re.search(r"(\d+(?:\.\d+)?)\s*(lakhs?|lacs?|k)?\b", text)
     if not match:
         return to_number(text)
     amount = float(match.group(1))
