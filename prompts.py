@@ -16,11 +16,19 @@ Hotel results:
 Weather results:
 {weather_results}
 
+Budget flexibility:
+The default tolerance is {budget_flexibility}% above the stated budget.
+Treat this as a planning ceiling, not permission to spend more. Clearly
+separate costs within the stated budget from costs that use the flexibility.
+
+Available flight + hotel combinations (when computable):
+{budget_candidate_combinations}
+
 Return a concise budget assessment with:
-1. estimated cost categories
-2. risk areas
-3. money-saving suggestions
-4. whether the plan seems feasible
+1. selected flight and hotel subtotal (do not describe this subtotal as the full trip cost)
+2. additional estimated cost categories and unknowns
+3. risk areas and money-saving suggestions
+4. whether the plan fits the stated budget or uses the flexibility
 """
 
 flight="""
@@ -238,10 +246,13 @@ User request:
 Trip constraints:
 {trip_constraints}
 
-Flight results:
+Selected flight option(s):
+{selected_flights}
+
+Flight search context:
 {flight_results}
 
-Hotel results:
+Selected hotel:
 {selected_hotels}
 
 Weather results:
