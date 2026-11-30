@@ -261,7 +261,10 @@ Weather results:
 Budget results:
 {budget_results}
 
-Make the output structured, practical, and ready for human review.
+The selected flight option(s) and selected hotel are the user's explicit choices.
+Do not replace them with a cheaper or higher-scoring alternative. Do not choose
+from the unselected candidate pool. Make the output structured, practical, and
+ready for human review.
 """
 
 final_response_approved="""
