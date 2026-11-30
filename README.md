@@ -14,7 +14,7 @@ The project also includes **LangSmith tracing** for inspecting graph execution, 
 - **Weather information:** Includes a custom OpenWeatherMap MCP server with current-weather and forecast tools.
 - **Budget-aware recommendations:** A deterministic scoring layer ranks fetched flight and hotel candidates using only provider-returned fields; missing attributes are not invented or treated as zero.
 - **User-controlled flight and hotel selection:** The first results screen lets users accept AI recommendations or select any other fetched option. Selected options are validated and passed downstream; the AI never silently books or replaces a user's choice.
-- **Flexible budget planning:** Users can set 10–20% budget headroom (15% default). Flight + hotel subtotals are only compared when currencies match, and are never mislabeled as the full trip cost.
+- **Flexible budget planning:** Users can set 10–20% budget headroom (15% default). Flight + hotel subtotals are only compared when the stated budget currency and both provider currencies explicitly match, and are never mislabeled as the full trip cost.
 - **Budget analysis:** Uses the selected flight/hotel choices, trip constraints, weather, and comparable candidate combinations to assess costs, risk areas, and potential savings.
 - **Itinerary generation:** Creates a structured trip plan using the user's request, constraints, and available specialist outputs.
 - **Human-in-the-loop review:** Uses a LangGraph interrupt to pause for approval or feedback on the draft itinerary. A final-response agent produces the user-facing response after the review decision.
