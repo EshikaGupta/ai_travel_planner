@@ -303,6 +303,69 @@ def rank_flight_options(options: list[dict]) -> list[dict]:
     return sorted(ranked, key=lambda option: option.get("score", 0), reverse=True)
 
 
+def format_flight_options(options: list[dict], departure_date: str = "", return_date: str = "") -> str:
+    """Render structured flight candidates without spending an LLM call."""
+    if not options:
+        return "No structured flight candidates were available."
+
+    round_trip = [item for item in options if item.get("direction") == "round_trip"]
+    outbound = [item for item in options if item.get("direction") == "outbound"]
+    returning = [item for item in options if item.get("direction") == "return"]
+
+    def duration_text(value):
+        if value is None:
+            return "Not provided"
+        minutes = int(round(float(value)))
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+    def price_text(item):
+        price = item.get("price")
+        if price is None:
+            return "Price not provided"
+        currency = item.get("currency")
+        return f"{currency} {price:,.0f}" if currency else f"{price:,.0f} (currency not supplied)"
+
+    def add_group(title, group):
+        lines = [f"### {title}"]
+        for index, item in enumerate(group, start=1):
+            stops = item.get("stops")
+            stops_text = (
+                "Stops not provided" if stops is None
+                else "Non-stop" if stops == 0
+                else f"{int(stops)} stop(s)"
+            )
+            lines.extend([
+                f"**{index}. {item.get('airline') or 'Airline not provided'}**",
+                f"- Departure: {item.get('departure') or 'Not provided'}",
+                f"- Arrival: {item.get('arrival') or 'Not provided'}",
+                f"- Duration: {duration_text(item.get('duration'))}",
+                f"- Stops: {stops_text}",
+                f"- Price: {price_text(item)}",
+                f"- AI recommendation score: {item.get('score', 'Not available')}/100",
+            ])
+            if item.get("flight_numbers"):
+                lines.append(f"- Flight number(s): {', '.join(item['flight_numbers'])}")
+            if item.get("booking_link"):
+                lines.append(f"- Link: {item['booking_link']}")
+            lines.append("")
+        return lines
+
+    output = ["## Available flight options"]
+    if round_trip:
+        output.extend(add_group(
+            f"Round trip ({departure_date} to {return_date})",
+            round_trip,
+        ))
+    if outbound:
+        output.extend(add_group(f"Outbound ({departure_date})", outbound))
+    if returning:
+        output.extend(add_group(f"Return ({return_date})", returning))
+    if not round_trip and not outbound and not returning:
+        output.extend(add_group("Available flights", options))
+    return "\n".join(output).strip()
+
+
 def compact_hotel_options(properties: list[dict], limit: int = 8) -> list[dict]:
     """Keep selection-relevant hotel fields without discarding unpriced hotels."""
     hotels = []
