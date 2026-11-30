@@ -581,7 +581,8 @@ def supervisor_agent(state: TravelState):
                 content="Supervisor created the agent plan."
             )
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        # The allowed-request path invokes the guardrail LLM and supervisor LLM.
+        "llm_calls": state.get("llm_calls", 0) + 2,
     }
 
 
