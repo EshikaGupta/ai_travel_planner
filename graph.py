@@ -2,6 +2,7 @@ import asyncio
 
 import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.config import get_stream_writer
 from agents import (
@@ -220,7 +221,10 @@ def build_graph():
         checkpointer.setup()
         return graph.compile(checkpointer=checkpointer)
 
-    return graph.compile()
+    # Interrupt/resume requires a checkpointer even in local development.
+    # In-memory checkpoints survive Streamlit reruns within this process only;
+    # configure DATABASE_URL for persistent production checkpoints.
+    return graph.compile(checkpointer=InMemorySaver())
 
 
 app = build_graph()
