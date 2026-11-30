@@ -22,6 +22,8 @@ class TravelState(TypedDict, total=False):
 
     # AI recommendations are deliberately separate from user selections.
     recommended_flight: dict[str, Any] | None
+    recommended_outbound_flight: dict[str, Any] | None
+    recommended_return_flight: dict[str, Any] | None
     recommended_hotel: dict[str, Any] | None
     selected_flight: dict[str, Any] | None
     selected_hotel: dict[str, Any] | None
