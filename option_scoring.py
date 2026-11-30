@@ -209,7 +209,10 @@ def normalize_flight_options(
                 elif legs:
                     stops = max(0, len(legs) - 1)
 
-            price = to_number(_first(record, ("price", "total_price", "fare", "amount")))
+            raw_price = _first(record, ("price.amount", "price.value", "price.extracted", "price", "total_price", "fare", "amount"))
+            if isinstance(raw_price, dict):
+                raw_price = _first(raw_price, ("amount", "value", "extracted", "lowest"))
+            price = to_number(raw_price)
             option = {
                 "id": f"flight-{payload_index}-{record_index}",
                 "search_mode": search_mode,
