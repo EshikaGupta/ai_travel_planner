@@ -20,6 +20,10 @@ Budget flexibility:
 The default tolerance is {budget_flexibility}% above the stated budget.
 Treat this as a planning ceiling, not permission to spend more. Clearly
 separate costs within the stated budget from costs that use the flexibility.
+The flight + hotel comparison is valid only when both prices are present
+and reported in the same currency. If currency is missing or different,
+do not add the two amounts or invent a conversion. State that the subtotal
+cannot be verified from the available data.
 
 Available flight + hotel combinations (when computable):
 {budget_candidate_combinations}
