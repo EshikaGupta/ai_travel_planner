@@ -149,6 +149,10 @@ def normalize_flight_options(
     """Normalize round-trip or one-way flight search payloads."""
     options: list[dict] = []
     for payload_index, payload in enumerate(payloads, start=1):
+        direction = None
+        if isinstance(payload, dict) and "__payload__" in payload:
+            direction = payload.get("__direction__")
+            payload = payload["__payload__"]
         records = _collect_flight_records(payload)
         for record_index, record in enumerate(records, start=1):
             legs = record.get("flights") if isinstance(record.get("flights"), list) else []
@@ -189,7 +193,7 @@ def normalize_flight_options(
             option = {
                 "id": f"flight-{payload_index}-{record_index}",
                 "search_mode": search_mode,
-                "direction": "round_trip" if search_mode == "round_trip" else "one_way",
+                "direction": direction or ("round_trip" if search_mode == "round_trip" else "one_way"),
                 "airline": ", ".join(airline_values) or (str(airline) if airline else None),
                 "departure": departure,
                 "arrival": arrival,
