@@ -12,12 +12,29 @@ class TravelState(TypedDict, total=False):
     supervisor_reasoning: str
 
     flight_results: str
+    flight_options: list[dict[str, Any]]
     hotel_results: str
+    hotel_options: list[dict[str, Any]]
     weather_results: str
     budget_results: str
     itinerary: str
-    hotel_options: list[dict]
 
+    # Recommended options are not the same as user-confirmed selections.
+    recommended_flight: dict[str, Any] | None
+    recommended_outbound_flight: dict[str, Any] | None
+    recommended_return_flight: dict[str, Any] | None
+    recommended_hotel: dict[str, Any] | None
+    selected_flight: dict[str, Any] | None
+    selected_outbound_flight: dict[str, Any] | None
+    selected_return_flight: dict[str, Any] | None
+    selected_hotel: dict[str, Any] | None
+    options_selection_required: bool
+    recommendation_notes: dict[str, str]
+
+    # 15% default, bounded in the frontend to 10-20%.
+    budget_flexibility: float
+    budget_candidate_combinations: list[dict[str, Any]]
+    
     approval_request: str
     human_feedback: str
     approved: bool

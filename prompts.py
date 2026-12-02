@@ -7,20 +7,29 @@ User request:
 Constraints:
 {trip_constraints}
 
-Flight results:
+Selected flight option(s):
 {flight_results}
 
-Hotel results:
+Selected hotel:
 {hotel_context}
 
 Weather results:
 {weather_results}
 
-Return a concise budget assessment with:
-1. estimated cost categories
-2. risk areas
-3. money-saving suggestions
-4. whether the plan seems feasible
+Budget flexibility:
+The user permits up to {budget_flexibility}% above the stated budget as a planning tolerance.
+This is not permission to spend more. Only compare flight + hotel subtotals when
+both provider prices and the user's stated budget have the same explicit currency.
+If a currency is missing or different, do not add the amounts or invent a conversion.
+
+Comparable flight + hotel combinations:
+{budget_candidate_combinations}
+
+Return a concise budget assessment:
+1. selected flight + hotel subtotal, clearly not the full trip cost
+2. additional estimated cost categories and unknowns
+3. risks and money-saving suggestions
+4. whether the subtotal is within the stated budget or uses the flexibility
 """
 
 flight="""
@@ -29,46 +38,22 @@ Answer ONLY the user's flight-related request.
 Do not create an itinerary, hotel plan, general trip budget,
 weather plan, or activity plan.
 
-Search mode:
-{search_mode}
-
-The flight data below comes from the Google Flights MCP.
+Search mode: {search_mode}
 
 IMPORTANT:
-- If search mode is "round_trip", present ONLY the round-trip
-  flight results.
-- If search mode is "one_way_fallback", explain that no usable
-  round-trip result was found and present the outbound and return
-  one-way searches separately.
-- NEVER combine two one-way fares and call the result a verified
-  round-trip fare.
-- Do NOT invent a round-trip total from one-way prices.
+Use only the supplied Google Flights MCP results. Never invent airline names,
+flight numbers, prices, dates, times, durations, stops, routes, or availability.
+If search mode is round_trip, present only round-trip results. If it is
+one_way_fallback, keep outbound and return searches separate. Never call two
+separate one-way prices a verified round-trip fare. If multiple airports were searched, clearly identify
+which airport each option uses.
 
-Use ONLY the supplied flight data.
-
-Do NOT invent:
-- flight numbers
-- airlines
-- prices
-- departure times
-- arrival times
-- durations
-- stops
-- availability
-
-If information is unavailable, say so.
-
-User request:
-{query}
-
-Trip constraints:
-{constraints}
-
-Resolved origin:
-{origin_input} -> {origin_airports}
-
-Resolved destination:
-{destination_input} -> {destination_airports}
+User request: {query}
+Trip constraints: {constraints}
+Resolved origin: {origin_input} -> {origin_airports}
+Resolved destination: {destination_input} -> {destination_airports}
+Departure date: {departure_date}
+Return date: {return_date}
 
 Google Flights MCP data:
 {combined_flight_data}
@@ -83,21 +68,12 @@ When data is available, include:
 - flight type
 - Google Flights link
 
-If multiple airports were searched, clearly identify
-which airport each option uses.
-
-For round-trip results, clearly state that the price is the
-round-trip price when the MCP data says so.
-
 For one-way fallback results, keep:
 - outbound ({departure_date}: {origin_input} -> {destination_input})
 - return ({return_date}: {destination_input} -> {origin_input})
 separate.
 
-Do not discuss hotels, sightseeing, day-by-day itineraries,
-weather, or the overall trip budget.
-
-The response does not need to be JSON.
+Do not create an itinerary, hotel plan, weather summary, or trip budget.
 """
 
 supervisor="""
@@ -135,7 +111,6 @@ ROUTING RULES
 2. A constraint does NOT become a separate task.
    - "flights under INR 50,000" -> flight_agent only
    - "hotel under INR 10,000/night" -> hotel_agent only
-   - "weather in Dubai next week" -> weather_agent only
 3. For an explicit single-service request, select exactly ONE agent.
 4. Only use multiple agents when the user explicitly asks for multiple services or a
    complete trip plan.
@@ -143,15 +118,6 @@ ROUTING RULES
 6. If the user asks to "plan a trip" and mentions flights, hotels, weather, or budget,
    select the relevant specialist agents plus itinerary_agent.
 7. Do not infer additional services just because they might be useful.
-
-REQUEST TYPE
-Choose exactly one:
-- flight_only
-- hotel_only
-- weather_only
-- budget_only
-- itinerary_planning
-- multi_service
 
 Examples
 - "What's the weather in Delhi?" -> weather_only -> [weather_agent]
@@ -198,12 +164,17 @@ Return:
 Do not invent airport codes.
 If uncertain, return an empty destination_airport_iata.
 
+Extract origin, destination, duration, budget, departure_date, return_date,
+travel_style, destination_country, destination_airport_iata and special_preferences.
+
 User request:
 {query}
 """
 
 guardrail="""
 Determine whether the following request is a valid travel planning request.
+Travel-related topics include destinations, flights, hotels, itineraries, trip
+budgets, travel transport, weather for travel and activities.
 
 Return ONLY a JSON object.
 Do not use Markdown.
@@ -227,8 +198,11 @@ User request:
 """
 
 itinerary="""
-Create a complete travel itinerary ONLY because the supervisor routed this request
-to itinerary_agent. Do not invent missing requirements. Use the supplied specialist
+Create a practical itinerary for this explicitly requested trip.
+Use the user's selected flight option(s) and selected hotel exactly; do not
+replace them with unselected candidates or silently choose alternatives.
+Do not invent missing travel details. Separate confirmed search information
+from estimates and recommendations. Use the supplied specialist
 results when available. If a specialist was not requested, do not add that service
 just because it might be useful.
 
@@ -237,26 +211,22 @@ User request:
 
 Trip constraints:
 {trip_constraints}
-
-Flight results:
+Selected flight option(s):
+{selected_flights}
+Flight search summary:
 {flight_results}
-
-Hotel results:
+Selected hotel:
 {selected_hotels}
-
-Weather results:
+Weather:
 {weather_results}
-
-Budget results:
+Budget assessment:
 {budget_results}
 
-Make the output structured, practical, and ready for human review.
+Produce a structured day-by-day plan suitable for human review.
 """
 
 final_response_approved="""
-The human approved this draft itinerary.
-
-Produce the final polished travel plan.
+The human approved this draft itinerary. Produce the final polished travel plan.
 
 Draft itinerary:
 {itinerary}
